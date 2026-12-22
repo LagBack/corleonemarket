@@ -1,17 +1,15 @@
 // ── MARKET SIMULATOR (MySQL-backed) ──
 const pool = require('./mysql');
 const econEngine = require('./economic-engine');
-const econConfig = require('./economic-config');
+const { logAdmin } = require('./admin-log');
 
 const TICK_MS = 2500;
 const DAY_RESET_CHECK_MS = 60000;   // check for new day once a minute
+const FEE_CHECK_MS = 60000;         // verifica uma vez por minuto se há cobrança pendente
 let tickTimer      = null;
 let eventTimer     = null;
 let dayCheckTimer  = null;
-let dailyFeeTimer  = null;
-let dailyFeeInterval = null;
-let wealthTaxTimer   = null;
-let wealthTaxInterval  = null;
+let feeTimer       = null;
 let lastDayReset   = null;
 let tickCount      = 0;               // counter for periodic priceHistory write-back
 
@@ -29,13 +27,6 @@ const EVENTS = [
   { name: 'IPO secundário',            demandDelta: -0.08, supplyDelta: +0.18, priceFactor: 0.96 },
   { name: 'Aquisição estratégica',     demandDelta: +0.08, supplyDelta: -0.08, priceFactor: 1.03 },
 ];
-
-async function isAdminEventLogged(msg) {
-  // Async — don't await, just fire and forget
-  pool.query('INSERT INTO admin_events (`t`, `msg`, `ts`) VALUES (?, ?, ?)',
-    [new Date().toLocaleTimeString('pt-BR'), msg, Date.now()]
-  ).catch(() => {});
-}
 
 function loadCache() {
   return pool.query('SELECT * FROM companies WHERE `status` = "active"').then(([rows]) => {
@@ -150,9 +141,7 @@ async function maybeResetDay() {
   const ok = await resetDayCounters();
   lastDayReset = today;
   if (ok) {
-    pool.query('INSERT INTO admin_events (`t`, `msg`, `ts`) VALUES (?, ?, ?)',
-      [new Date().toLocaleTimeString('pt-BR'), '🌅 Novo dia — contadores intraday (máx/mín/abertura do dia) resetados', Date.now()]
-    ).catch(() => {});
+    logAdmin('🌅 Novo dia — contadores intraday (máx/mín/abertura do dia) resetados');
     console.log('🌅 Day counters reset (new local day: ' + today + ')');
   }
   return ok;
@@ -198,11 +187,7 @@ async function fireRandomEvent() {
       );
     }
 
-    pool.query('INSERT INTO admin_events (`t`, `msg`, `ts`) VALUES (?, ?, ?)',
-      [new Date().toLocaleTimeString('pt-BR'),
-       `📰 EVENTO [${target.sym}]: ${event.name} (${event.priceFactor >= 1 ? '+' : ''}${((event.priceFactor - 1) * 100).toFixed(0)}%)`,
-       Date.now()]
-    ).catch(() => {});
+    logAdmin(`📰 EVENTO [${target.sym}]: ${event.name} (${event.priceFactor >= 1 ? '+' : ''}${((event.priceFactor - 1) * 100).toFixed(0)}%) — R$${Number(target.price).toFixed(2)} → R$${newPrice.toFixed(2)}`);
 
     console.log(`📰 Evento: ${target.sym} — ${event.name}`);
   } catch(e) {
@@ -230,8 +215,8 @@ async function start() {
         }
         s.priceHistory = hist;
         await pool.query(
-          'UPDATE companies SET `price_history`=?, `high`=COALESCE(`high`,?), `low`=COALESCE(`low`,?) WHERE `sym`=?',
-          [JSON.stringify(hist), s.high || s.price, s.low || s.price, s.sym]
+          'UPDATE companies SET `price_history`=? WHERE `sym`=?',
+          [JSON.stringify(hist), s.sym]
         );
       }
     }
@@ -248,32 +233,12 @@ async function start() {
   eventTimer    = setInterval(fireRandomEvent, 80000 + Math.random() * 40000);
   dayCheckTimer = setInterval(maybeResetDay, DAY_RESET_CHECK_MS);
 
-  // ── Economic scheduled jobs ────────────────────────────────
-  econEngine.checkMissedEconomicEvents().catch(e => console.error('Economic check:', e.message));
-
-  const now = new Date();
-  let msUntilThreeAM = (3 * 3600000) - now.getHours() * 3600000 - now.getMinutes() * 60000;
-  if (msUntilThreeAM <= 0) msUntilThreeAM += 86400000;
-
-  dailyFeeTimer = setTimeout(async () => {
-    econEngine.chargeDailyMaintenance().catch(e => console.error('Daily maintenance error:', e.message));
-    dailyFeeInterval = setInterval(async () => {
-      await econEngine.chargeDailyMaintenance().catch(e => console.error('Daily maintenance error:', e.message));
-    }, 86400000);
-  }, msUntilThreeAM);
-
-  const cycleMs = econConfig.wealthTaxCycleDays * 86400000;
-  const daysSinceJan1 = Math.floor((now - new Date(now.getFullYear(), 0, 0)) / 86400000);
-  const dayInCycle = daysSinceJan1 % econConfig.wealthTaxCycleDays;
-  let msUntilNextCycle = (cycleMs - dayInCycle * 86400000) + (3 * 3600000) - now.getHours() * 3600000 - now.getMinutes() * 60000;
-  if (msUntilNextCycle <= 0) msUntilNextCycle += cycleMs;
-
-  wealthTaxTimer = setTimeout(() => {
-    econEngine.chargeWealthTax().catch(e => console.error('Wealth tax error:', e.message));
-    wealthTaxInterval = setInterval(async () => {
-      await econEngine.chargeWealthTax().catch(e => console.error('Wealth tax error:', e.message));
-    }, cycleMs);
-  }, msUntilNextCycle);
+  // ── Cobranças automáticas ──────────────────────────────────
+  // O controle do que já foi cobrado fica no banco (economic_fees), então
+  // reiniciar o servidor ou rodar mais de uma cópia não duplica cobrança.
+  feeTimer = setInterval(() => {
+    econEngine.runScheduledFees().catch(e => console.error('Cobrança automática:', e.message));
+  }, FEE_CHECK_MS);
 
   console.log(`📈 Simulador iniciado (tick ${TICK_MS}ms | eventos ~90s | reset diário ${DAY_RESET_CHECK_MS}ms)`);
 }
@@ -282,10 +247,7 @@ function stop() {
   if (tickTimer)          { clearInterval(tickTimer);     tickTimer      = null; }
   if (eventTimer)         { clearInterval(eventTimer);    eventTimer     = null; }
   if (dayCheckTimer)      { clearInterval(dayCheckTimer); dayCheckTimer  = null; }
-  if (dailyFeeTimer)      { clearTimeout(dailyFeeTimer);  dailyFeeTimer  = null; }
-  if (dailyFeeInterval)   { clearInterval(dailyFeeInterval); dailyFeeInterval = null; }
-  if (wealthTaxTimer)     { clearTimeout(wealthTaxTimer); wealthTaxTimer = null; }
-  if (wealthTaxInterval)  { clearInterval(wealthTaxInterval); wealthTaxInterval = null; }
+  if (feeTimer)           { clearInterval(feeTimer);      feeTimer       = null; }
 }
 
 module.exports = { start, stop, tick, resetDayCounters, maybeResetDay };

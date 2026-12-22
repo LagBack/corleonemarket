@@ -46,6 +46,7 @@ let editOwnerRows = [];  // edit stock
 let selectedSym = null;
 let marketHistory = [];
 let orderType = 'buy';
+let tradeFees = null;     // { buy, sell } em %, vindos da configuração do servidor
 let editAvatar = null;
 let regAvatar = '🦁';
 let pollInterval = null;
@@ -736,6 +737,16 @@ function renderTradePage() {
   setOT(orderType);
   updateTradeInfo();
   renderTradeHist();
+  loadTradeFees();
+}
+
+// A taxa mostrada na tela precisa ser a mesma que o servidor cobra
+async function loadTradeFees() {
+  try {
+    const c = await GET('economic/config');
+    tradeFees = { buy: c.buyFeeRate, sell: c.sellFeeRate };
+  } catch (e) { console.error('Trade fees error:', e); }
+  updateTradeTotal();
 }
 
 function setOT(t) {
@@ -809,10 +820,10 @@ function updateTradeTotal() {
   const feeEl     = document.getElementById('td-fee');
   const totalEl   = document.getElementById('td-total');
 
-  if (qty > 0 && sym) {
+  if (qty > 0 && sym && tradeFees) {
     const isBuy = orderType === 'buy';
-    const ratePct = isBuy ? 2 : 3;
-    const feeVal  = Math.round(raw * (isBuy ? 0.02 : 0.03) * 100) / 100;
+    const ratePct = isBuy ? tradeFees.buy : tradeFees.sell;
+    const feeVal  = Math.round(raw * ratePct) / 100;
     const displayTotal = isBuy ? raw + feeVal : raw - feeVal;
 
     feeRow.style.display = 'flex';
@@ -1546,14 +1557,61 @@ async function renderAdmin() {
       adminOwnershipReady = true;
     }
     populateOwnerPlayerSel();
-    const [usersData, logData] = await Promise.all([GET('admin/users'), GET('admin/log')]);
-    document.getElementById('adm-log').innerHTML = (logData || []).map(l =>
-      `<div class="log-line"><span class="log-time">[${l.t}]</span>${l.msg}</div>`).join('');
+    const [usersData] = await Promise.all([GET('admin/users'), loadAdminLog()]);
+    startAdminLogRefresh();
     const sel = document.getElementById('edit-sym-sel');
     sel.innerHTML = '<option value="">— Selecionar —</option>' +
       stocks.map(s => `<option value="${s.sym}">${s.sym} — ${s.name}</option>`).join('');
     renderUsersTable(usersData);
   } catch(e) { console.error(e); }
+}
+
+// ── LOG DO ADMIN ──
+let adminLogFilter = 'all';
+let adminLogTimer = null;
+
+/** Data e hora em Brasília, qualquer que seja o fuso do servidor ou do navegador. */
+function fmtDateTimeBR(ts) {
+  return new Date(Number(ts)).toLocaleString('pt-BR', {
+    timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit'
+  });
+}
+
+async function loadAdminLog() {
+  const filter = adminLogFilter;
+  const el = document.getElementById('adm-log');
+  const status = document.getElementById('adm-log-updated');
+  try {
+    const rows = await GET('admin/log?type=' + filter);
+    if (filter !== adminLogFilter) return; // o filtro mudou durante a busca
+    el.innerHTML = rows.length
+      ? rows.map(l => `<div class="log-line"><span class="log-time">[${Number(l.ts) ? fmtDateTimeBR(l.ts) : escapeHtml(l.t || '')}]</span>${escapeHtml(l.msg)}</div>`).join('')
+      : '<div class="log-line">Nenhum registro.</div>';
+    status.textContent = 'Atualizado às ' + new Date().toLocaleTimeString('pt-BR');
+  } catch (e) {
+    status.textContent = 'Falha ao atualizar: ' + e.message;
+  }
+}
+
+function setAdminLogFilter(filter) {
+  adminLogFilter = filter;
+  document.querySelectorAll('[data-log-filter]').forEach(b => {
+    b.classList.toggle('btn-gold', b.dataset.logFilter === filter);
+    b.classList.toggle('btn-ghost', b.dataset.logFilter !== filter);
+  });
+  loadAdminLog();
+}
+
+function startAdminLogRefresh() {
+  clearInterval(adminLogTimer);
+  adminLogTimer = setInterval(() => {
+    if (!CU || !document.getElementById('p-admin').classList.contains('active')) {
+      clearInterval(adminLogTimer);
+      return;
+    }
+    if (!document.hidden) loadAdminLog();
+  }, 15000);
 }
 
 async function adminAct(path, confirm_) {
@@ -2152,6 +2210,8 @@ async function openProfileModal(uid) {
 
 async function renderEconomic() {
   if (!canAccessAdmin()) return showPage('market');
+  // Cobrar e editar taxas: só Admin e Dev (o servidor também exige)
+  document.querySelectorAll('[data-full-admin]').forEach(e => { e.style.display = canAccessFullAdmin() ? '' : 'none'; });
   try {
     const [config, dailyReport, taxReport, summary] = await Promise.all([
       GET('economic/config').catch(() => null),
@@ -2169,6 +2229,17 @@ async function renderEconomic() {
       <div class="stat"><div class="stat-label">Taxas Diárias Cobradas</div><div class="stat-val gold serif">R$${fmtN(dailyTotal)}</div><div class="stat-sub">${(summary.dailyMaintenance?.totalCharges || 0)} cobranças</div></div>
       <div class="stat"><div class="stat-label">Imposto Patrimonial Cobrado</div><div class="stat-val gold serif">R$${fmtN(taxTotal)}</div><div class="stat-sub">${(summary.wealthTax?.totalCharges || 0)} cobranças</div></div>
     `;
+
+    // Quando foi a última cobrança automática e quando será a próxima
+    const sch = summary.schedule;
+    const schLine = (name, job) => {
+      const next = job.nextDay ? `${job.nextDay.split('-').reverse().join('/')} às ${String(sch.hour).padStart(2, '0')}:00` : 'aguardando a primeira verificação';
+      return `<div><strong>${name}:</strong> última em ${job.lastAt ? fmtDateTimeBR(job.lastAt) : '—'} · próxima em ${next}</div>`;
+    };
+    document.getElementById('econ-schedule').innerHTML = sch
+      ? schLine('Taxa diária', sch.daily_run) + schLine('Imposto patrimonial', sch.wealth_tax_run) +
+        '<div style="font-size:10px;color:var(--text3)">Horário de Brasília.</div>'
+      : '<span style="color:var(--text3)">Indisponível.</span>';
 
     // Config display
     if (config) {
@@ -2202,7 +2273,7 @@ async function renderEconomic() {
             <span class="sym-tag" style="font-size:10px">${r.fee_type}</span>
             <span style="font-weight:600">${(r.nick || r.user_id || '?').substring(0, 20)}</span>
             <span class="mono gold" style="margin-left:auto;font-size:11px">-R$${(r.amount||0).toFixed(2)}</span>
-            <span style="color:var(--text3);font-size:9px">${new Date(r.created_at).toLocaleDateString('pt-BR')}</span>
+            <span style="color:var(--text3);font-size:9px">${fmtDateTimeBR(r.created_at)}</span>
           </div>`).join('')
         : '<p style="color:var(--text3);font-size:12px;padding:8px 0">Sem cobranças registradas.</p>';
     }
@@ -2210,13 +2281,13 @@ async function renderEconomic() {
     // Wealth tax history
     const taxList = document.getElementById('econ-tax-history');
     if (taxList) {
-      const wealthTaxes = dailyReport.filter(r => r.fee_type && r.fee_type.includes('wealth'));
+      const wealthTaxes = taxReport;
       taxList.innerHTML = wealthTaxes.length
         ? wealthTaxes.map(r => `<div class="hist-item">
             <span class="sym-tag" style="font-size:10px">${r.fee_type}</span>
             <span style="font-weight:600">${(r.nick || r.user_id || '?').substring(0, 20)}</span>
             <span class="mono gold" style="margin-left:auto;font-size:11px">-R$${(r.amount||0).toFixed(2)}</span>
-            <span style="color:var(--text3);font-size:9px">${new Date(r.created_at).toLocaleDateString('pt-BR')}</span>
+            <span style="color:var(--text3);font-size:9px">${fmtDateTimeBR(r.created_at)}</span>
           </div>`).join('')
         : '<p style="color:var(--text3);font-size:12px;padding:8px 0">Sem impostos registrados.</p>';
     }
@@ -2226,8 +2297,8 @@ async function renderEconomic() {
 async function manualDailyFee() {
   if (!confirm('Aplicar taxa de manutenção diária para TODOS os usuários agora?')) return;
   try {
-    await POST('economic/manual/maintenance');
-    showMsg('econ-manual-msg', IC.check+' Taxa diária aplicada a todos!', 'ok');
+    const { message } = await POST('economic/manual/maintenance');
+    showMsg('econ-manual-msg', `${IC.check} Taxa diária: ${message}`, 'ok');
     renderEconomic();
   } catch(e) { showMsg('econ-manual-msg', e.message, 'err'); }
 }
@@ -2235,8 +2306,8 @@ async function manualDailyFee() {
 async function manualWealthTax() {
   if (!confirm('Aplicar imposto patrimonial para TODOS os usuários agora?')) return;
   try {
-    await POST('economic/manual/wealth-tax');
-    showMsg('econ-manual-msg', IC.check+' Imposto patrimonial aplicado!', 'ok');
+    const { message } = await POST('economic/manual/wealth-tax');
+    showMsg('econ-manual-msg', `${IC.check} Imposto patrimonial: ${message}`, 'ok');
     renderEconomic();
   } catch(e) { showMsg('econ-manual-msg', e.message, 'err'); }
 }

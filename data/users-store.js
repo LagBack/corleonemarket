@@ -22,9 +22,12 @@ async function setUserBalance(id, balance) {
 }
 
 async function adjustUserBalance(id, delta) {
+  // Soma no próprio banco. Ler o saldo e regravar depois apagaria uma cobrança
+  // ou ordem feita no mesmo instante.
+  await pool.query(
+    'UPDATE users SET `balance` = GREATEST(0, ROUND(`balance` + ?, 2)) WHERE `id` = ?', [delta, id]);
   const user = await getUserById(id);
-  if (!user) return null;
-  return setUserBalance(id, user.balance + delta);
+  return user ? user.balance : null;
 }
 
 module.exports = { safeUser, getUserById, getAllUsers, setUserBalance, adjustUserBalance };

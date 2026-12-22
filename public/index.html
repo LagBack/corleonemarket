@@ -615,15 +615,16 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
     <!-- ECONOMIC -->
     <div class="page" id="p-economic">
       <div class="grid4" style="margin-bottom:14px" id="econ-stats"></div>
+      <div class="card" style="margin-bottom:14px"><div class="card-title">Cobrança automática</div><div id="econ-schedule" style="font-size:12px;line-height:2"></div></div>
       <div class="grid2">
         <div class="card">
           <div class="card-title" style="justify-content:space-between">
             <span><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg> Configuração Atual</span>
-            <button class="btn btn-ghost btn-sm" onclick="openRatesEditor()" style="font-size:10px;padding:3px 8px;line-height:1.4" title="Editar taxas de imposto"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg> Editar Taxas</button>
+            <button class="btn btn-ghost btn-sm" data-full-admin onclick="openRatesEditor()" style="font-size:10px;padding:3px 8px;line-height:1.4" title="Editar taxas de imposto"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg> Editar Taxas</button>
           </div>
           <div id="econ-config" style="font-size:12px;line-height:2"></div>
         </div>
-        <div class="card">
+        <div class="card" data-full-admin>
           <div class="card-title"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10"/></svg> Ações Manuais (Admin)</div>
           <div class="btns-row" style="gap:8px;flex-wrap:wrap">
             <button class="btn btn-gold" onclick="manualDailyFee()"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg> Taxa Diária Agora</button>
@@ -911,7 +912,13 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
 
       <div class="admin-zone">
         <h3><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg> Log</h3>
-        <div id="adm-log" style="max-height:180px;overflow-y:auto"></div>
+        <div class="btns-row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px;align-items:center">
+          <button class="btn btn-sm btn-gold" data-log-filter="all" onclick="setAdminLogFilter('all')">Todos</button>
+          <button class="btn btn-sm btn-ghost" data-log-filter="events" onclick="setAdminLogFilter('events')">Eventos de preço</button>
+          <button class="btn btn-sm btn-ghost" data-log-filter="fees" onclick="setAdminLogFilter('fees')">Taxas e impostos</button>
+          <span id="adm-log-updated" style="font-size:10px;color:var(--text3)"></span>
+        </div>
+        <div id="adm-log" style="max-height:320px;overflow-y:auto"></div>
       </div>
     </div>
 

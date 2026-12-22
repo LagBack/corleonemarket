@@ -325,6 +325,17 @@ async function migrateUsersTable() {
     `);
     console.log('📦 MySQL: tabela admin_events criada.');
   }
+
+  // Eventos de preço e cobranças têm emoji no texto. Se a tabela estiver em utf8
+  // de 3 bytes, o MySQL recusa essas linhas e só os logs sem emoji aparecem.
+  const [logCharset] = await pool.query(
+    `SELECT CHARACTER_SET_NAME AS cs FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'admin_events' AND COLUMN_NAME = 'msg'`
+  );
+  if (logCharset.length && logCharset[0].cs !== 'utf8mb4') {
+    await pool.query('ALTER TABLE admin_events CONVERT TO CHARACTER SET utf8mb4');
+    console.log('📦 MySQL: admin_events convertida para utf8mb4.');
+  }
 }
 
 module.exports = migrateUsersTable;

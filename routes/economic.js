@@ -6,7 +6,8 @@ const pool         = require('../data/mysql');
 const econConfig   = require('../data/economic-config');
 const econEngine   = require('../data/economic-engine');
 const usersStore   = require('../data/users-store');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { logAdmin } = require('../data/admin-log');
 
 // GET /api/economic/config — view current configuration (rates as display-percents)
 router.get('/config', requireAuth, (req, res) => {
@@ -27,7 +28,7 @@ router.get('/config', requireAuth, (req, res) => {
 });
 
 // PUT /api/economic/config — update configuration (admin/dev only)
-router.put('/config', requireAuth, async (req, res) => {
+router.put('/config', requireAdmin, async (req, res) => {
   try {
     const body = req.body;
 
@@ -102,12 +103,8 @@ router.put('/config', requireAuth, async (req, res) => {
     console.log('[PUT /api/economic/config] After save buyFeeRate (decimal):', afterSave.buyFeeRate, 'display%:', Math.round(afterSave.buyFeeRate * 10000) / 100);
 
     // Log to admin log
-    try {
-      await pool.query(
-        'INSERT INTO admin_events (`t`, `msg`, `ts`) VALUES (?, ?, ?)',
-        [new Date().toLocaleTimeString('pt-BR'), `⚙️ Configuração econômica atualizada por ${req.user?.nick || req.user?.name || 'unknown'}`, Date.now()]
-      );
-    } catch (_) { /* non-critical */ }
+    const editor = await usersStore.getUserById(req.session.userId);
+    await logAdmin(`⚙️ Configuração econômica atualizada por ${editor?.nick || editor?.name || req.session.userId}`);
 
     res.json({ ok: true, message: 'Configuração econômica salva com sucesso.' });
   } catch (e) {
@@ -163,6 +160,7 @@ router.get('/reports/summary', requireAuth, async (req, res) => {
     );
 
     res.json({
+      schedule: await econEngine.getSchedule(),
       dailyMaintenance: { totalCharges: Number(dailyRows[0].totalCharges) || 0, totalCollected: Number(dailyRows[0].totalCollected) || 0 },
       wealthTax:        { totalCharges: Number(taxRows[0].totalCharges) || 0, totalCollected: Number(taxRows[0].totalCollected) || 0 },
       tradingFeesActive: feeColCheck.length > 0,
@@ -172,21 +170,34 @@ router.get('/reports/summary', requireAuth, async (req, res) => {
   }
 });
 
+function chargeSummary(r) {
+  const parts = [`${r.charged} cobrado(s)`];
+  if (r.unpaid)  parts.push(`${r.unpaid} sem caixa suficiente`);
+  if (r.already) parts.push(`${r.already} já cobrado(s) hoje`);
+  if (r.exempt)  parts.push(`${r.exempt} isento(s)`);
+  if (r.errors)  parts.push(`${r.errors} com erro`);
+  return `${parts.join(', ')}. Total: R$${econEngine.formatCurrency(r.total)}`;
+}
+
 // POST /api/economic/manual/maintenance — manually trigger daily maintenance
-router.post('/manual/maintenance', requireAuth, async (req, res) => {
+router.post('/manual/maintenance', requireAdmin, async (req, res) => {
   try {
-    await econEngine.chargeDailyMaintenance();
-    res.json({ ok: true, message: 'Taxa diária aplicada manualmente.' });
+    const result = await econEngine.chargeDailyMaintenance();
+    const message = chargeSummary(result);
+    await logAdmin(`🖐️ Cobrança manual da taxa diária por ${req.session.userId}: ${message}`);
+    res.json({ ok: true, message, result });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
 // POST /api/economic/manual/wealth-tax — manually trigger wealth tax
-router.post('/manual/wealth-tax', requireAuth, async (req, res) => {
+router.post('/manual/wealth-tax', requireAdmin, async (req, res) => {
   try {
-    await econEngine.chargeWealthTax();
-    res.json({ ok: true, message: 'Imposto patrimonial aplicado manualmente.' });
+    const result = await econEngine.chargeWealthTax();
+    const message = chargeSummary(result);
+    await logAdmin(`🖐️ Cobrança manual do imposto patrimonial por ${req.session.userId}: ${message}`);
+    res.json({ ok: true, message, result });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

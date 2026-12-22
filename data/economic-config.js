@@ -97,10 +97,13 @@ module.exports = {
 
   /** Find the applicable rate bracket for a given net worth */
   findBracket(netWorth, brackets) {
+    // As faixas vão de 1 em 1 real (…1.000.000 | 1.000.001…). Um valor com centavos
+    // entre duas delas fica na de baixo, e não na última, que é a mais cara.
+    let found = brackets[0];
     for (const b of brackets) {
-      if (netWorth >= b.min && netWorth <= b.max) return b;
+      if (netWorth >= b.min) found = b;
     }
-    return brackets[brackets.length - 1];
+    return found;
   },
 
   /** Calculate daily maintenance fee for a given net worth */
