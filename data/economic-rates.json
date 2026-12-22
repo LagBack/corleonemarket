@@ -1,41 +1,41 @@
 {
-  "buyFeeRate": 0.02,
-  "sellFeeRate": 0.03,
+  "buyFeeRate": 0.1,
+  "sellFeeRate": 0.15,
   "dailyMaintenanceBrackets": [
     {
       "min": 0,
       "max": 1000000,
-      "rate": 0.0020
+      "rate": 0.01
     },
     {
       "min": 1000001,
       "max": 5000000,
-      "rate": 0.0035
+      "rate": 0.0125
     },
     {
       "min": 5000001,
       "max": 10000000,
-      "rate": 0.0050
+      "rate": 0.015
     },
     {
       "min": 10000001,
       "max": 25000000,
-      "rate": 0.0075
+      "rate": 0.0175
     },
     {
       "min": 25000001,
       "max": 50000000,
-      "rate": 0.0100
+      "rate": 0.018
     },
     {
       "min": 50000001,
       "max": 100000000,
-      "rate": 0.0125
+      "rate": 0.15
     },
     {
       "min": 100000001,
       "max": null,
-      "rate": 0.0150
+      "rate": 0.25
     }
   ],
   "wealthTaxBrackets": [

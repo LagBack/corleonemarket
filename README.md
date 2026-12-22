@@ -180,6 +180,7 @@ UPDATE users SET role = 'dev' WHERE email = 'seu@email.com';
 | `DB_PASSWORD` | Senha MySQL | — |
 | `DB_NAME` | Nome do banco | — |
 | `RESET_DB` | Se `true`, apaga `data/db.json` ao iniciar | — |
+| `FEE_HOUR_BRT` | Hora (0–23, Brasília) da taxa diária e do imposto patrimonial | `0` |
 
 ---
 

@@ -6,6 +6,7 @@ const { requireAuth }     = require('../middleware/auth');
 const { normalizeRole } = require('../data/roles');
 const { computeTier }    = require('../data/tiers');
 const econConfig         = require('../data/economic-config');
+const { logAdmin } = require('../data/admin-log');
 
 // ── helpers ───────────────────────────────────────────────────────
 
@@ -84,13 +85,6 @@ async function getUserTransactions(uid) {
     [uid]
   );
   return rows;
-}
-
-async function logAdmin(msg) {
-  await pool.query(
-    'INSERT INTO admin_events (`t`, `msg`, `ts`) VALUES (?, ?, ?)',
-    [new Date().toLocaleTimeString('pt-BR'), msg, Date.now()]
-  );
 }
 
 // ── Routes ────────────────────────────────────────────────────────

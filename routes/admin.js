@@ -9,6 +9,7 @@ const { toPublicUser } = require('../data/user-serialize');
 const { normalizeRole } = require('../data/roles');
 const { computeTier }    = require('../data/tiers');
 const simulator = require('../data/simulator');
+const { logAdmin } = require('../data/admin-log');
 
 const uploadMem = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -46,17 +47,19 @@ function restoreLowdbFromFile(buffer) {
 
 // ── helpers ───────────────────────────────────────────────────────
 
-async function logAdmin(msg) {
-  pool.query('INSERT INTO admin_events (`t`, `msg`, `ts`) VALUES (?, ?, ?)',
-    [new Date().toLocaleTimeString('pt-BR'), msg, Date.now()]
-  ).catch(() => {});
-}
+// Filtros do log. Sem filtro, os eventos de preço (dezenas por hora) empurram
+// as cobranças para fora da lista.
+const LOG_FILTERS = {
+  events: "`msg` LIKE '%EVENTO [%'",
+  fees:   "(`msg` LIKE '%Taxa diária%' OR `msg` LIKE '%Imposto patrimonial%' OR `msg` LIKE '%Cobrança%')",
+};
 
-// GET /api/admin/log
+// GET /api/admin/log?type=all|events|fees — mais recentes primeiro
 router.get('/log', requireMod, async (req, res) => {
   try {
-    const [rows] = await pool.query('SELECT * FROM admin_events ORDER BY id DESC LIMIT 100');
-    res.json(rows.reverse());
+    const where = Object.hasOwn(LOG_FILTERS, req.query.type) ? `WHERE ${LOG_FILTERS[req.query.type]}` : '';
+    const [rows] = await pool.query(`SELECT * FROM admin_events ${where} ORDER BY id DESC LIMIT 200`);
+    res.json(rows);
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -369,9 +372,7 @@ function handleImportDb(req, res) {
     if (parsed.market && parsed.market.open && !wasOpen) simulator.start();
     else if (parsed.market && !parsed.market.open && wasOpen) simulator.stop();
 
-    pool.query('INSERT INTO admin_events (`t`, `msg`, `ts`) VALUES (?, ?, ?)',
-      [new Date().toLocaleTimeString('pt-BR'), `db.json restaurado via import por ${req.session.userId}`, Date.now()]
-    ).catch(() => {});
+    logAdmin(`db.json restaurado via import por ${req.session.userId}`);
 
     res.json({
       ok: true,

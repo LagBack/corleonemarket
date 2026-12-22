@@ -2,6 +2,7 @@ const router     = require('express').Router();
 const pool       = require('../data/mysql');
 const usersStore = require('../data/users-store');
 const { requireMod, requireAdmin } = require('../middleware/auth');
+const { logAdmin } = require('../data/admin-log');
 
 // ── helpers ───────────────────────────────────────────────────────
 
@@ -112,13 +113,6 @@ async function validateOwners(owners) {
   if (totalPct > 10)
     throw new Error(`Total de porcentagens (${totalPct.toFixed(3)}%) excede o limite de 10%.`);
   return validatedOwners;
-}
-
-async function logAdmin(msg) {
-  await pool.query(
-    'INSERT INTO admin_events (`t`, `msg`, `ts`) VALUES (?, ?, ?)',
-    [new Date().toLocaleTimeString('pt-BR'), msg, Date.now()]
-  );
 }
 
 // ── Routes ───────────────────────────────────────────────────────
