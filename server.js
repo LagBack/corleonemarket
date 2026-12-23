@@ -26,6 +26,17 @@ app.use('/js', (req, res, next) => {
   res.set('Cache-Control', 'no-cache');
   next();
 });
+// Entrega a página do site com ?v= nos scripts. O número muda a cada atualização; sem
+// ele, o navegador usa a cópia antiga por até 7 dias, prazo que a hospedagem dá aos .js.
+const sendIndex = (req, res) => {
+  const html = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
+  res.set('Cache-Control', 'no-cache');
+  res.send(html.replace(/src="(\/js\/[\w-]+\.js)"/g, (src, file) => {
+    const stat = fs.statSync(path.join(__dirname, 'public', file), { throwIfNoEntry: false });
+    return stat ? `src="${file}?v=${Math.round(stat.mtimeMs)}"` : src;
+  }));
+};
+app.get('/', sendIndex); // antes do static, que entregaria o index.html sem o ?v=
 app.use(express.static(path.join(__dirname, 'public')));
 const sessionStore = new MySQLStore({
   host:               (process.env.DB_HOST || '').replace(/^https?:\/\//, '').replace(/\/$/, ''),
@@ -77,11 +88,7 @@ app.use('/api/social', require('./routes/social'));
 app.use('/api/notifications', require('./routes/notifications'));
 
 // â”€â”€ Serve frontend â”€â”€
-app.get('*', (req, res) => {
-  const html = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
-  const mtime = fs.statSync(path.join(__dirname, 'public', 'js', 'app.js')).mtimeMs;
-  res.send(html.replace('/js/app.js', `/js/app.js?v=${Math.round(mtime)}`));
-});
+app.get('*', sendIndex);
 
 // â”€â”€ Start â”€â”€
 app.listen(PORT, () => {
