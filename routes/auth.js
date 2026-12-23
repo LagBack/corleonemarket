@@ -45,6 +45,7 @@ router.post('/login', async (req, res) => {
 router.post('/register', async (req, res) => {
   const { name, lname, email, pass, nick, avatar, country } = req.body;
   if (!name || !email || !pass) return res.status(400).json({ error: 'Nome, e-mail e senha são obrigatórios.' });
+  if (typeof email !== 'string' || typeof pass !== 'string') return res.status(400).json({ error: 'Dados inválidos.' });
   if (pass.length < 6) return res.status(400).json({ error: 'Senha mínima: 6 caracteres.' });
   const normalizedEmail = email.toLowerCase().trim();
   if (!isValidEmailFormat(normalizedEmail)) {

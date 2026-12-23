@@ -1,4 +1,6 @@
+const fs = require('fs');
 const pool = require('./mysql');
+const { setFounderIfMissing } = require('./socios');
 
 async function columnExists(table, column) {
   const [rows] = await pool.query(
@@ -9,7 +11,118 @@ async function columnExists(table, column) {
   return rows.length > 0;
 }
 
+/**
+ * Sócios: fatias negociadas entre jogadores. Roda antes dos outros passos e não depende
+ * deles: se um passo antigo falhar neste banco, a aba (e a conta das taxas) continua de pé.
+ */
+async function migrateSocios() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS slice_offers (
+      id         BIGINT       NOT NULL AUTO_INCREMENT,
+      sym        VARCHAR(10)  NOT NULL,
+      seller_id  VARCHAR(36)  NOT NULL,
+      share      DOUBLE       NOT NULL COMMENT '% da empresa',
+      price      DOUBLE       NOT NULL,
+      status     VARCHAR(10)  NOT NULL DEFAULT 'open' COMMENT 'open|sold|cancelled',
+      buyer_id   VARCHAR(36)  DEFAULT NULL,
+      created_at BIGINT       NOT NULL,
+      closed_at  BIGINT       DEFAULT NULL,
+      PRIMARY KEY (id),
+      KEY idx_status (status),
+      KEY idx_seller (seller_id, sym, status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  // O preço de uma proposta aberta é dinheiro reservado do comprador
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS slice_proposals (
+      id         BIGINT       NOT NULL AUTO_INCREMENT,
+      sym        VARCHAR(10)  NOT NULL,
+      buyer_id   VARCHAR(36)  NOT NULL,
+      seller_id  VARCHAR(36)  NOT NULL,
+      share      DOUBLE       NOT NULL COMMENT '% da empresa',
+      price      DOUBLE       NOT NULL,
+      status     VARCHAR(10)  NOT NULL DEFAULT 'open' COMMENT 'open|accepted|refused|cancelled',
+      created_at BIGINT       NOT NULL,
+      closed_at  BIGINT       DEFAULT NULL,
+      PRIMARY KEY (id),
+      KEY idx_buyer (buyer_id, status),
+      KEY idx_seller (seller_id, status),
+      KEY idx_status (status)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS slice_log (
+      id          BIGINT       NOT NULL AUTO_INCREMENT,
+      ts          BIGINT       NOT NULL,
+      kind        VARCHAR(20)  NOT NULL,
+      status      VARCHAR(10)  NOT NULL DEFAULT 'ok' COMMENT 'ok|review|blocked',
+      sym         VARCHAR(10)  DEFAULT NULL,
+      share       DOUBLE       DEFAULT NULL,
+      price       DOUBLE       DEFAULT NULL,
+      seller_id   VARCHAR(36)  DEFAULT NULL,
+      seller_name VARCHAR(255) DEFAULT NULL,
+      buyer_id    VARCHAR(36)  DEFAULT NULL,
+      buyer_name  VARCHAR(255) DEFAULT NULL,
+      ref         VARCHAR(24)  DEFAULT NULL COMMENT 'O<oferta> ou P<proposta>',
+      note        VARCHAR(500) DEFAULT '',
+      detail      TEXT         COMMENT 'JSON: valores antes e depois, e conferências',
+      PRIMARY KEY (id),
+      KEY idx_kind (kind, ts),
+      KEY idx_status (status, ts),
+      KEY idx_ref (ref)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS slice_state (
+      id           TINYINT     NOT NULL,
+      mode         VARCHAR(10) NOT NULL DEFAULT 'team' COMMENT 'team|open|paused',
+      locked_until BIGINT      NOT NULL DEFAULT 0,
+      build        VARCHAR(20) NOT NULL DEFAULT '' COMMENT 'versão publicada que ligou por último',
+      updated_at   BIGINT      NOT NULL DEFAULT 0,
+      updated_by   VARCHAR(36) DEFAULT NULL,
+      PRIMARY KEY (id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  // A aba chega visível só para a equipe
+  await pool.query("INSERT IGNORE INTO slice_state (id, mode) VALUES (1, 'team')");
+  // Publicação nova com a aba fechada: ninguém negocia por 15 minutos, porque a versão anterior do
+  // site ainda pode estar ligada ao lado desta e não conhecer as fatias vendidas. O servidor dorme
+  // e acorda várias vezes por dia; isso não muda os arquivos, então não conta como publicação.
+  const build = String(Math.round(fs.statSync(__filename).mtimeMs));
+  await pool.query("UPDATE slice_state SET locked_until = IF(mode = 'open', locked_until, ?), build = ? WHERE id = 1 AND build <> ?",
+    [Date.now() + 15 * 60000, build, build]);
+
+  // Comprar e vender dependem de o banco desfazer tudo quando algo falha no meio, e só o InnoDB faz isso.
+  // A primeira versão da tabela de jogadores não dizia o tipo; se nasceu com outro, passa para InnoDB.
+  const [other] = await pool.query(`
+    SELECT TABLE_NAME AS name FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' AND ENGINE <> 'InnoDB'
+      AND TABLE_NAME IN ('users', 'portfolios', 'transactions', 'companies', 'company_owners', 'dividends', 'economic_fees', 'notifications')`);
+  for (const t of other) {
+    await pool.query(`ALTER TABLE \`${t.name}\` ENGINE=InnoDB`);
+    console.log(`📦 MySQL: tabela ${t.name} passou para InnoDB.`);
+  }
+
+  // Banco novo: as empresas ainda não existem. A segunda chamada, no fim, completa.
+  if (!(await columnExists('companies', 'sym')) || !(await columnExists('company_owners', 'sym'))) return;
+  if (!(await columnExists('companies', 'founder_id'))) {
+    await pool.query("ALTER TABLE companies ADD COLUMN founder_id VARCHAR(36) DEFAULT NULL COMMENT 'Quem criou; continua fundador mesmo se vender tudo'")
+      .then(() => console.log('📦 MySQL: coluna companies.founder_id criada.'))
+      .catch(e => { if (e.code !== 'ER_DUP_FIELDNAME') throw e; }); // outra cópia do servidor criou primeiro
+  }
+  // Só preenche o que está vazio: repetir a cada partida não muda fundador nenhum
+  const [noFounder] = await pool.query('SELECT `sym` FROM companies WHERE `founder_id` IS NULL');
+  for (const c of noFounder) await setFounderIfMissing(pool, c.sym);
+
+  // As fatias dependem desta chave: quem compra duas vezes soma na mesma linha, e a trava é por empresa. Existe desde a criação da tabela.
+  const [unique] = await pool.query(`SELECT 1 FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'company_owners' AND INDEX_NAME = 'uk_sym_user' AND NON_UNIQUE = 0 LIMIT 1`);
+  if (!unique.length) await pool.query('ALTER TABLE company_owners ADD UNIQUE KEY uk_sym_user (sym, user_id)');
+}
+
 async function migrateUsersTable() {
+  await migrateSocios().catch(e => console.error('❌ MySQL, sócios:', e.message));
   await pool.query(`UPDATE users SET \`role\` = LOWER(TRIM(\`role\`)) WHERE \`role\` IS NOT NULL`).catch(() => {});
   if (!(await columnExists('users', 'photo'))) {
     await pool.query(`ALTER TABLE users ADD COLUMN photo VARCHAR(500) DEFAULT NULL`);
@@ -336,6 +449,8 @@ async function migrateUsersTable() {
     await pool.query('ALTER TABLE admin_events CONVERT TO CHARACTER SET utf8mb4');
     console.log('📦 MySQL: admin_events convertida para utf8mb4.');
   }
+
+  await migrateSocios(); // banco novo: agora as empresas já existem
 }
 
 module.exports = migrateUsersTable;

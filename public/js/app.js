@@ -43,6 +43,7 @@ let mainChart = null;
 let pieChart  = null;
 let ownerRows = [];      // create stock — [{userId, name, pct}]
 let editOwnerRows = [];  // edit stock
+let editOwnersBase = []; // donos que o servidor mostrou ao abrir a edição
 let selectedSym = null;
 let marketHistory = [];
 let orderType = 'buy';
@@ -51,7 +52,6 @@ let editAvatar = null;
 let regAvatar = '🦁';
 let pollInterval = null;
 let keepAliveInterval = null;
-let adminOwnershipReady = false;
 let roleChangeBusy = false;
 const _actionBusy = new Set();
 let _pageLoadGen = 0;
@@ -102,6 +102,7 @@ const PAGE_HASH_MAP = {
   market: 'market',
   trade: 'trade',
   portfolio: 'portfolio',
+  socios: 'socios',
   ranking: 'ranking',
   profile: 'profile',
   economic: 'economic',
@@ -365,9 +366,9 @@ function validateRegisterEmail() {
 async function doLogout() {
   await POST('auth/logout').catch(() => {});
   CU = null; stocks = []; priceHistory = {};
+  soData = null; soTab = 'comprar'; soSetMode(); // aba Sócios: nada da conta que saiu
   clearInterval(pollInterval);
   clearInterval(keepAliveInterval);
-  adminOwnershipReady = false;
   if (mainChart) { mainChart.destroy(); mainChart = null; }
   document.querySelectorAll('.admin-only').forEach(e => e.style.display = 'none');
   document.querySelectorAll('.dev-only').forEach(e => e.style.display = 'none');
@@ -426,6 +427,21 @@ function canAccessFullAdmin() {
 
 function canAccessDev() {
   return !!CU && CU.role === 'dev';
+}
+
+// Aba Sócios: 'team' (só a equipe vê), 'open' ou 'paused'. Vem em GET /api/market/state.
+let soMode = '';
+
+function canAccessSocios() {
+  return canAccessAdmin() || (!!CU && (soMode === 'open' || soMode === 'paused'));
+}
+
+/** O botão da aba aparece ou some sem recarregar a página. Sem resposta do servidor, vale o último estado. */
+function soSetMode(mode) {
+  if (mode) soMode = mode;
+  const can = canAccessSocios();
+  document.querySelectorAll('.so-nav').forEach(b => { b.style.display = can ? '' : 'none'; });
+  if (CU && !can && document.getElementById('p-socios').classList.contains('active')) showPage('market');
 }
 
 function userPhotoSrc(user) {
@@ -501,6 +517,7 @@ function startKeepAlive() {
 async function loadMarketState() {
   try {
     const data = await GET('market/state');
+    soSetMode(data.slices);
     stocks = data.stocks;
     marketHistory.push(data.ibcx || 1000);
     if (marketHistory.length > 80) marketHistory = marketHistory.slice(-80);
@@ -572,7 +589,6 @@ function renderStocksTable() {
 
 function selectStock(sym) {
   selectedSym = sym;
-  document.getElementById('chart-reset-btn').style.display = '';
   document.getElementById('chart-label').textContent = sym + ' — Tempo Real';
   updateOrderBook();
   refreshChartHistory(sym);
@@ -581,7 +597,6 @@ function selectStock(sym) {
 function showMarketChart() {
   selectedSym = null;
   document.getElementById('chart-label').textContent = 'Mercado Geral';
-  document.getElementById('chart-reset-btn').style.display = 'none';
   updateOrderBook();
   updateMainChart();
 }
@@ -680,12 +695,15 @@ function updateMainChart() {
 
 // ── NAV ──
 function showPage(pg) {
-  if (pg === 'p2p') pg = 'admin';
   if (pg === 'admin' && !canAccessAdmin()) {
     showPage('market');
     return;
   }
   if (pg === 'dev' && !canAccessDev()) {
+    showPage('market');
+    return;
+  }
+  if (pg === 'socios' && !canAccessSocios()) {
     showPage('market');
     return;
   }
@@ -712,6 +730,7 @@ function showPage(pg) {
 
   if (pg === 'trade')     renderTradePage();
   if (pg === 'portfolio') renderPortfolio();
+  if (pg === 'socios')    renderSocios();
   if (pg === 'ranking')   renderRanking();
   if (pg === 'profile')   renderProfile();
   if (pg === 'economic')  renderEconomic();
@@ -886,7 +905,7 @@ async function renderPortfolio() {
   setPageLoading('portfolio', true);
   document.getElementById('pf-stats').innerHTML = '<p class="page-hint">Carregando carteira…</p>';
   try {
-    const { user, portfolio, transactions } = await GET('market/portfolio');
+    const { user, reserved = 0, portfolio, transactions } = await GET('market/portfolio');
     if (gen !== _pageLoadGen) return;
     CU.balance = user.balance;
     const pf = portfolio || {};
@@ -897,10 +916,10 @@ async function renderPortfolio() {
       if (s) mv += s.price * qty;
       else orphanQty += qty; // track orphaned qty even when stock is missing
     });
-    const total = CU.balance + mv;
+    const total = CU.balance + reserved + mv;
     const txs = (transactions || []);
     document.getElementById('pf-stats').innerHTML = `
-      <div class="stat"><div class="stat-label">Saldo Cash</div><div class="stat-val serif">R$${fmtN(CU.balance)}</div></div>
+      <div class="stat"><div class="stat-label">Saldo Cash</div><div class="stat-val serif">R$${fmtN(CU.balance)}</div>${reserved ? `<div class="stat-sub">+ R$${fmtN(reserved)} em propostas</div>` : ''}</div>
       <div class="stat"><div class="stat-label">Em Ações</div><div class="stat-val serif">R$${fmtN(mv)}</div></div>
       <div class="stat"><div class="stat-label">Patrimônio</div><div class="stat-val gold serif">R$${fmtN(total)}</div></div>
       <div class="stat"><div class="stat-label">Operações</div><div class="stat-val serif">${txs.length}</div><div class="stat-sub">C:${txs.filter(t=>t.type==='buy').length} V:${txs.filter(t=>t.type==='sell').length}</div></div>
@@ -1002,7 +1021,7 @@ async function renderRanking() {
         <div class="rank-n ${medals[realIdx]||''} serif">${realIdx+1}</div>
         ${avHtml}
         <div style="flex:1">
-          <div style="font-weight:600;font-size:13px" class="${getFontClass()}">${r.name} <span style="font-size:10px;color:var(--text3)">${formatCountry(r.country)}</span></div>
+          <div style="font-weight:600;font-size:13px" class="${getFontClass()}">${escapeHtml(r.name)} <span style="font-size:10px;color:var(--text3)">${escapeHtml(formatCountry(r.country))}</span></div>
           <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">
             <span class="badge-tip"><span class="tier-badge ${r.wealthTier}" style="color:${tierColorStr(r.wealthTier)}">${tierBadge(r.wealthTier)} ${tierName(r.wealthTier)}</span><span class="tip-bubble">${tierTooltip(r.wealthTier)}</span></span>
             ${orphanBadge}${r.role !== 'user' ? `<span class="badge-tip"><span class="role-badge ${r.role}">${roleLabel(r.role)}</span></span>` : ''}${supporterBadge(r)}
@@ -1051,13 +1070,13 @@ function renderProfile() {
       <div class="ph-overlay">📷 Trocar</div>
     </div>
     <div>
-      <div class="profile-name-big">${CU.nick || CU.name}</div>
-      <div style="font-size:12px;color:var(--text3)">${CU.name} · ${formatCountry(CU.country)}</div>
+      <div class="profile-name-big">${escapeHtml(CU.nick || CU.name)}</div>
+      <div style="font-size:12px;color:var(--text3)">${escapeHtml(CU.name)} · ${escapeHtml(formatCountry(CU.country))}</div>
       <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-top:4px">
         <span class="badge-tip"><span class="tier-badge ${CU.wealthTier || 'investidor'}" style="color:${tierColorStr(CU.wealthTier || 'investidor')}">${tierBadge(CU.wealthTier || 'investidor')} ${tierName(CU.wealthTier || 'investidor')}</span><span class="tip-bubble">${tierTooltip(CU.wealthTier || 'investidor')}</span></span>
         ${CU.role !== 'user' ? `<span class="badge-tip"><span class="role-badge ${CU.role}">${roleLabel(CU.role)}</span></span>` : ''}${supporterBadge(CU)}
       </div>
-      ${CU.bio ? `<div style="font-size:11px;color:var(--text2);margin-top:6px;font-style:italic">"${CU.bio}"</div>` : ''}
+      ${CU.bio ? `<div style="font-size:11px;color:var(--text2);margin-top:6px;font-style:italic">"${escapeHtml(CU.bio)}"</div>` : ''}
     </div>
     <div style="margin-left:auto;text-align:right">
       <div style="font-size:9px;color:var(--text3);text-transform:uppercase;letter-spacing:1px">Saldo</div>
@@ -1098,7 +1117,7 @@ function renderProfile() {
         <div style="background:var(--s2);padding:12px;border:1px solid var(--border);border-radius:4px"><div class="stat-label">Total Operações</div><div class="stat-val serif">${txs.length}</div></div>
         <div style="background:var(--s2);padding:12px;border:1px solid var(--border);border-radius:4px"><div class="stat-label">Compras / Vendas</div><div class="stat-val serif"><span class="green">${txs.filter(t=>t.type==='buy').length}</span> / <span class="red">${txs.filter(t=>t.type==='sell').length}</span></div></div>
         <div style="background:var(--s2);padding:12px;border:1px solid var(--border);border-radius:4px"><div class="stat-label">Membro desde</div><div class="mono" style="font-size:12px;color:var(--text2)">${new Date(CU.joined||Date.now()).toLocaleDateString('pt-BR')}</div></div>
-        ${founded.length ? `<div style="background:var(--gold-dim);padding:12px;border:1px solid rgba(201,168,76,.3);border-radius:4px"><div class="stat-label">Participações em empresas</div><div class="stat-val gold serif">${founded.length}</div><div style="font-size:10px;color:var(--gold);margin-top:2px">${founded.map(f=>f.sym).join(', ')}</div></div>` : ''}
+        ${founded.length ? `<div style="background:var(--gold-dim);padding:12px;border:1px solid rgba(201,168,76,.3);border-radius:4px"><div class="stat-label">Empresas em que é sócio</div><div class="stat-val gold serif">${founded.length}</div><div style="font-size:10px;color:var(--gold);margin-top:2px">${founded.map(f=>f.sym).join(', ')}</div></div>` : ''}
       </div>
     `;
 
@@ -1211,7 +1230,7 @@ function renderDividends(divData) {
         <div class="hist-item">
           <span class="hist-badge buy" style="background:rgba(201,168,76,.15);color:var(--gold);border-color:rgba(201,168,76,.3)">TAXA</span>
           <span class="sym-tag" style="font-size:10px">${d.sym}</span>
-          <span style="color:var(--text3);font-size:10px">${d.traderName}</span>
+          <span style="color:var(--text3);font-size:10px">${escapeHtml(d.trader_name || '')}</span>
           <span style="color:var(--text3);font-size:9px">${d.type==='buy'?'comprou':'vendeu'}</span>
           <span class="mono gold" style="margin-left:auto;font-size:11px">+R$${d.fee.toFixed(2)}</span>
           <span style="color:var(--text3);font-size:9px">${d.time}</span>
@@ -1222,25 +1241,12 @@ function renderDividends(divData) {
 
   const divCreated = document.getElementById('div-created');
   const founded = divData.founded || divData.ownedStocks || [];
-  if (divCreated && founded.length) {
-    divCreated.innerHTML = `
-      <div class="card-title" style="border:none;padding:0;margin-bottom:8px">🏭 Participações em empresas</div>
-      ${founded.map(f => `
-        <div class="pf-item" style="margin-bottom:6px">
-          <span class="sym-tag">${f.sym}</span>
-          <div style="flex:1;margin-left:10px">
-            <div style="font-size:12px;font-weight:600">${f.name}</div>
-            <div style="font-size:10px;color:var(--text3)">Taxa: ${(f.founderFee*100).toFixed(1)}% por trade</div>
-          </div>
-          <div style="text-align:right">
-            <div style="font-size:9px;color:var(--text3)">Receita total</div>
-            <div class="mono gold" style="font-size:13px">R$${fmtN(f.totalRevenue)}</div>
-          </div>
-        </div>
-      `).join('')}
-    `;
-  } else if (divCreated) {
-    divCreated.innerHTML = '';
+  if (divCreated) {
+    const tab = canAccessSocios();
+    divCreated.innerHTML = !founded.length && !tab ? '' : `
+      <div class="card-title" style="margin-top:4px">Sócio de <span class="ct-badge">${founded.length}</span></div>
+      ${soProfileHtml(founded, 'Você ainda não é sócio de nenhuma empresa.')}
+      ${tab ? `<button class="btn btn-ghost btn-sm" style="margin-top:12px" onclick="showPage('socios')">Ver fatias à venda</button>` : ''}`;
   }
 }
 
@@ -1349,165 +1355,6 @@ async function removeBanner() {
   } catch(e) { showMsg('prof-msg', e.message, 'err'); }
 }
 
-// ── P2P OWNERSHIP MARKETPLACE ──
-function mountOwnershipPanelInAdmin() {
-  const source = document.getElementById('p-p2p');
-  const target = document.getElementById('admin-ownership-content');
-  if (!source || !target || target.dataset.mounted === '1') return;
-  while (source.firstChild) target.appendChild(source.firstChild);
-  target.dataset.mounted = '1';
-}
-
-async function renderP2PPage() {
-  try {
-    const [pfData, offersData] = await Promise.all([
-      GET('market/portfolio'),
-      GET('market/ownership-offers')
-    ]);
-    const pf = pfData.portfolio || {};
-
-    // My ownership positions
-    const myOwned = stocks.filter(s => {
-      const os = s.ownershipShares || {};
-      return os[CU.id] && os[CU.id] > 0;
-    });
-
-    document.getElementById('my-ownership-list').innerHTML = myOwned.length
-      ? myOwned.map(s => {
-          const myPct = (s.ownershipShares||{})[CU.id] || 0;
-          const owner = (s.owners||[]).find(o => o.userId === CU.id);
-          const feePct = owner ? owner.pct : 0;
-          const totalRev = s.totalRevenue || 0;
-          const myShare = totalRev * feePct / (s.owners||[]).reduce((a,o)=>a+o.pct,feePct||1);
-          return `<div class="pf-item" style="flex-direction:column;align-items:flex-start;gap:6px;margin-bottom:8px">
-            <div style="display:flex;align-items:center;gap:10px;width:100%">
-              <span class="sym-tag">${s.sym}</span>
-              <div style="flex:1"><div style="font-weight:600;font-size:12px">${s.name}</div><div style="font-size:10px;color:var(--text3)">${s.sector}</div></div>
-              <div style="text-align:right">
-                <div style="font-size:9px;color:var(--text3)">Sua participação</div>
-                <div class="mono gold" style="font-size:14px">${myPct.toFixed(4)}%</div>
-              </div>
-            </div>
-            <div style="display:flex;gap:8px;font-size:10px;width:100%">
-              <div style="background:var(--s3);padding:4px 8px;border-radius:3px;flex:1;text-align:center">
-                <div style="color:var(--text3)">Taxa/trade</div><div class="mono gold">${feePct.toFixed(3)}%</div>
-              </div>
-              <div style="background:var(--s3);padding:4px 8px;border-radius:3px;flex:1;text-align:center">
-                <div style="color:var(--text3)">Vol. total</div><div class="mono">${fmtN(s.volume)} cotas</div>
-              </div>
-              <div style="background:var(--s3);padding:4px 8px;border-radius:3px;flex:1;text-align:center">
-                <div style="color:var(--text3)">Receita total empresa</div><div class="mono green">R$${fmtN(totalRev)}</div>
-              </div>
-            </div>
-          </div>`;
-        }).join('')
-      : '<p style="color:var(--text3);font-size:12px;padding:8px 0">Você não tem participações em nenhuma empresa.</p>';
-
-    // Populate sell selector
-    const sellSel = document.getElementById('sell-own-sym');
-    sellSel.innerHTML = '<option value="">— Selecionar —</option>' +
-      myOwned.map(s => `<option value="${s.sym}">${s.sym} — ${s.name}</option>`).join('');
-
-    // Ownership market
-    const offers = offersData || [];
-    document.getElementById('offers-ct').textContent = offers.length;
-    document.getElementById('ownership-market-list').innerHTML = offers.length
-      ? offers.map(o => {
-          const isMine = o.sellerId === CU.id;
-          return `<div style="background:var(--s2);border:1px solid var(--border);border-radius:4px;padding:12px;margin-bottom:8px">
-            <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
-              <span class="sym-tag">${o.sym}</span>
-              <div style="flex:1">
-                <div style="font-weight:600;font-size:12px">${o.stockName}</div>
-                <div style="font-size:10px;color:var(--text3)">Vendido por <span style="color:var(--text2)">${o.sellerName}</span></div>
-              </div>
-              <div style="text-align:right">
-                <div style="font-size:9px;color:var(--text3)">Preço pedido</div>
-                <div class="mono gold" style="font-size:15px">R$${o.askPrice.toFixed(2)}</div>
-              </div>
-            </div>
-            <div style="display:flex;gap:8px;font-size:10px;margin-bottom:10px">
-              <div style="background:var(--s3);padding:4px 8px;border-radius:3px;flex:1;text-align:center">
-                <div style="color:var(--text3)">Participação</div><div class="mono gold">${o.pct.toFixed(4)}%</div>
-              </div>
-              <div style="background:var(--s3);padding:4px 8px;border-radius:3px;flex:1;text-align:center">
-                <div style="color:var(--text3)">Taxa/trade incluída</div><div class="mono">${o.pct.toFixed(4)}% do volume</div>
-              </div>
-            </div>
-            <div style="display:flex;gap:8px">
-              ${!isMine
-                ? `<button class="btn btn-gold btn-sm" style="flex:1" onclick="buyOwnershipOffer('${o.id}', '${o.sym}', ${o.askPrice}, ${o.pct})">Comprar Participação</button>`
-                : `<span style="font-size:11px;color:var(--text3);flex:1;display:flex;align-items:center">Sua oferta</span>`}
-              ${isMine ? `<button class="btn btn-ghost btn-sm" onclick="cancelOwnershipOffer('${o.id}')">Cancelar</button>` : ''}
-            </div>
-          </div>`;
-        }).join('')
-      : '<p style="color:var(--text3);font-size:12px;padding:10px 0">Nenhuma participação à venda no momento.</p>';
-
-  } catch(e) { console.error(e); }
-}
-
-function updateSellOwnershipInfo() {
-  const sym = document.getElementById('sell-own-sym').value;
-  const pctInp = document.getElementById('sell-own-pct');
-  const infoEl = document.getElementById('sell-own-info');
-  if (!sym) { infoEl.innerHTML = ''; return; }
-  const s = stocks.find(x => x.sym === sym);
-  if (!s) return;
-  const myPct = (s.ownershipShares||{})[CU.id] || 0;
-  const inputPct = parseFloat(pctInp?.value) || 0;
-  infoEl.innerHTML = `
-    <div style="background:var(--s2);border:1px solid var(--border);border-radius:4px;padding:10px;font-size:11px">
-      <div style="display:flex;justify-content:space-between;margin-bottom:4px">
-        <span style="color:var(--text3)">Sua participação atual</span>
-        <span class="mono gold">${myPct.toFixed(4)}%</span>
-      </div>
-      <div style="display:flex;justify-content:space-between">
-        <span style="color:var(--text3)">Ficará com</span>
-        <span class="mono">${Math.max(0, myPct - inputPct).toFixed(4)}%</span>
-      </div>
-      ${myPct <= 0 ? '<div style="color:var(--red2);margin-top:6px">Você não tem participação nessa empresa.</div>' : ''}
-    </div>
-  `;
-}
-
-async function createOwnershipOffer() {
-  return withActionLock('createOwnershipOffer', async () => {
-    const sym      = document.getElementById('sell-own-sym').value;
-    const pctToSell = document.getElementById('sell-own-pct').value;
-    const askPrice = document.getElementById('sell-own-price').value;
-    try {
-      await POST('market/ownership-offers', { sym, pctToSell, askPrice });
-      showMsg('sell-own-msg', IC.check+' Oferta publicada!', 'ok');
-      adminOwnershipReady = false;
-      await renderP2PPage();
-      adminOwnershipReady = true;
-    } catch(e) { showMsg('sell-own-msg', e.message, 'err'); }
-  });
-}
-
-async function buyOwnershipOffer(offerId, sym, price, pct) {
-  if (!confirm(`Comprar ${pct.toFixed(4)}% de participação em ${sym} por R$${price.toFixed(2)}?\n\nVocê passará a receber ${pct.toFixed(4)}% do volume de cada trade nessa ação.`)) return;
-  return withActionLock('buyOwnership:' + offerId, async () => {
-    try {
-      const { user } = await POST(`market/ownership-offers/${offerId}/buy`);
-      CU.balance = user.balance;
-      showMsg('sell-own-msg', IC.check+' Participação adquirida! Agora você recebe ${pct.toFixed(4)}% dos trades em ${sym}.', 'ok');
-      adminOwnershipReady = false;
-      await renderP2PPage();
-      adminOwnershipReady = true;
-    } catch(e) { alert(e.message); }
-  });
-}
-
-async function cancelOwnershipOffer(offerId) {
-  if (!confirm('Cancelar esta oferta?')) return;
-  try {
-    await DEL(`market/ownership-offers/${offerId}`);
-    renderP2PPage();
-  } catch(e) { alert(e.message); }
-}
-
 // ── ADMIN ──
 function renderUsersTable(usersData) {
   document.getElementById('users-body').innerHTML = usersData.map(u => {
@@ -1518,12 +1365,12 @@ function renderUsersTable(usersData) {
     const isSelf = sameUserId(u.id, CU.id);
     const roleLocked = u.role === 'dev';
     const canEditRole = canAccessFullAdmin() && !roleLocked && (!isSelf || canAccessDev());
-    const safeName = (u.nick || u.name || '').replace(/'/g, "\\'");
+    const nameArg = escapeHtml(JSON.stringify(u.nick || u.name || '')); // vai dentro do onclick
     return `<tr>
       <td data-label="Foto">${avHtml}</td>
-      <td data-label="Nome" style="font-size:12px;font-weight:600">${u.nick||u.name}${isSelf ? ' <span style="font-size:9px;color:var(--gold)">(você)</span>' : ''}</td>
-      <td data-label="E-mail" style="font-size:11px;color:var(--text3)">${u.email}</td>
-      <td data-label="País" style="font-size:11px">${formatCountry(u.country) || '—'}</td>
+      <td data-label="Nome" style="font-size:12px;font-weight:600">${escapeHtml(u.nick||u.name)}${isSelf ? ' <span style="font-size:9px;color:var(--gold)">(você)</span>' : ''}</td>
+      <td data-label="E-mail" style="font-size:11px;color:var(--text3)">${escapeHtml(u.email)}</td>
+      <td data-label="País" style="font-size:11px">${escapeHtml(formatCountry(u.country)) || '—'}</td>
       <td data-label="Papel">
         ${canEditRole
           ? `<select class="role-select" data-uid="${u.id}" data-prev="${u.role}" onchange="changeRole(this)">
@@ -1531,11 +1378,11 @@ function renderUsersTable(usersData) {
             </select>`
           : `<span class="badge-tip"><span class="tier-badge ${u.wealthTier || 'investidor'}" style="color:${tierColorStr(u.wealthTier || 'investidor')}">${tierBadge(u.wealthTier || 'investidor')} ${tierName(u.wealthTier || 'investidor')}</span><span class="tip-bubble">${tierTooltip(u.wealthTier || 'investidor')}</span></span>${u.role !== 'user' ? `<span class="role-badge ${u.role}">${roleLabel(u.role)}</span>` : ''}${supporterBadge({ hasDonated: u.hasDonated })}${roleLocked ? ' <span style="font-size:9px;color:var(--text3)">🔒</span>' : ''}`}
       </td>
-      <td data-label="Saldo" class="mono" style="font-size:11px">R$${fmtN(u.balance)}</td>
+      <td data-label="Saldo" class="mono" style="font-size:11px">R$${fmtN(u.balance)}${u.reserved ? `<div style="font-size:9px;color:var(--text3)">+ R$${fmtN(u.reserved)} reservado</div>` : ''}</td>
       <td class="td-actions" data-label="Ações">
         <div class="btns-row">
-          ${canAccessAdmin() ? `<button class="btn btn-dark btn-sm" onclick="openBalanceModal('${u.id}','${safeName}',${parseFloat(u.balance)||0})">${IC.wallet} Saldo</button>` : ''}
-          ${canAccessFullAdmin() && !isSelf && !roleLocked ? `<button class="btn btn-r btn-sm" onclick="deleteUser('${u.id}','${safeName}')">✕</button>` : ''}
+          ${canAccessAdmin() ? `<button class="btn btn-dark btn-sm" onclick="openBalanceModal('${u.id}',${nameArg},${parseFloat(u.balance)||0},${u.reserved||0})">${IC.wallet} Saldo</button>` : ''}
+          ${canAccessFullAdmin() && !isSelf && !roleLocked ? `<button class="btn btn-r btn-sm" onclick="deleteUser('${u.id}',${nameArg})">✕</button>` : ''}
         </div>
       </td>
     </tr>`;
@@ -1551,11 +1398,7 @@ async function renderAdminUsers() {
 async function renderAdmin() {
   if (!canAccessAdmin()) return showPage('market');
   try {
-    mountOwnershipPanelInAdmin();
-    if (!adminOwnershipReady) {
-      await renderP2PPage();
-      adminOwnershipReady = true;
-    }
+    loadSociosLog();
     populateOwnerPlayerSel();
     const [usersData] = await Promise.all([GET('admin/users'), loadAdminLog()]);
     startAdminLogRefresh();
@@ -1610,7 +1453,7 @@ function startAdminLogRefresh() {
       clearInterval(adminLogTimer);
       return;
     }
-    if (!document.hidden) loadAdminLog();
+    if (!document.hidden) { loadAdminLog(); loadSociosLog(); }
   }, 15000);
 }
 
@@ -1744,14 +1587,14 @@ async function renderDev() {
     `).join('');
 
     document.getElementById('dev-tech-history').innerHTML = (history.adminLog || []).map(l =>
-      `<div class="log-line"><span class="log-time">[${l.t}]</span>${l.msg}</div>`).join('') ||
+      `<div class="log-line"><span class="log-time">[${escapeHtml(l.t)}]</span>${escapeHtml(l.msg)}</div>`).join('') ||
       '<p style="color:var(--text3);font-size:12px;padding:8px 0">Sem historico.</p>';
 
     document.getElementById('dev-tx-history').innerHTML = (history.transactions || []).map(t => `
       <div class="hist-item">
         <span class="hist-badge ${t.type === 'buy' ? 'buy' : 'sell'}">${t.type}</span>
         <span class="sym-tag" style="font-size:10px">${t.sym || '-'}</span>
-        <span style="font-size:10px;color:var(--text3)">${t.userName || t.userId || ''}</span>
+        <span style="font-size:10px;color:var(--text3)">${escapeHtml(t.userName || t.userId || '')}</span>
         <span class="mono" style="margin-left:auto;font-size:11px">${t.qty || 0} cotas</span>
         <span class="mono gold" style="font-size:11px">R$${fmtN(t.total || 0)}</span>
       </div>
@@ -1764,11 +1607,11 @@ async function renderDev() {
 function ownerSelectOptions(users, includeSelf = true) {
   const opts = ['<option value="">— Escolher player —</option>'];
   if (includeSelf && CU) {
-    opts.push(`<option value="${CU.id}" data-nick="${CU.nick||CU.name}"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Eu — ${CU.nick||CU.name}</option>`);
+    opts.push(`<option value="${CU.id}" data-nick="${escapeHtml(CU.nick||CU.name)}"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Eu — ${escapeHtml(CU.nick||CU.name)}</option>`);
   }
   const others = users.filter(u => !CU || u.id !== CU.id);
   opts.push(...others.map(u =>
-    `<option value="${u.id}" data-nick="${u.nick||u.name}">${u.nick||u.name} (${u.email})</option>`
+    `<option value="${u.id}" data-nick="${escapeHtml(u.nick||u.name)}">${escapeHtml(u.nick||u.name)} (${escapeHtml(u.email)})</option>`
   ));
   return opts.join('');
 }
@@ -1863,7 +1706,7 @@ function renderOwnerRowsList(rows, containerId, totalId, warningId, summaryId, u
       <div style="display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--s2);border:1px solid var(--border);border-radius:4px;margin-bottom:6px;flex-wrap:wrap">
         <div style="font-size:16px">${r.userId === CU?.id ? IC.crown : `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`}</div>
         <div style="flex:1;min-width:120px">
-          <div style="font-weight:600;font-size:12px">${r.name}${r.userId === CU?.id ? ' <span style="color:var(--gold);font-size:10px">(você)</span>' : ''}</div>
+          <div style="font-weight:600;font-size:12px">${escapeHtml(r.name)}${r.userId === CU?.id ? ' <span style="color:var(--gold);font-size:10px">(você)</span>' : ''}</div>
           <div style="font-size:10px;color:var(--text3)">Recebe <span class="mono gold">${r.pct.toFixed(3)}%</span> de cada trade</div>
         </div>
         <input type="number" value="${r.pct}" min="0.001" max="10" step="0.001"
@@ -1905,7 +1748,7 @@ async function adminCreateStock() {
   const status = document.getElementById('na-status').value;
 
   const total = ownerRows.reduce((a, r) => a + r.pct, 0);
-  if (total > 10) { showMsg('adm-create-msg', 'Total de % dos donos não pode ultrapassar 10%.', 'err'); return; }
+  if (total > 10.000001) { showMsg('adm-create-msg', 'Total de % dos donos não pode ultrapassar 10%.', 'err'); return; }
 
   try {
     await POST('stocks', { sym, name, sector, desc, price, shares, vol, status, owners: ownerRows });
@@ -1914,7 +1757,7 @@ async function adminCreateStock() {
     renderOwnerRows();
     await loadMarketState();
     renderAdmin();
-  } catch(e) { showMsg('adm-create-msg', e.message, 'err'); }
+  } catch(e) { showMsg('adm-create-msg', escapeHtml(e.message), 'err'); }
 }
 
 async function loadEditStock() {
@@ -1932,6 +1775,7 @@ async function loadEditStock() {
   document.getElementById('es-desc').value = s.desc || '';
   document.getElementById('es-pct').value  = '';
   editOwnerRows = (s.owners || []).map(o => ({ userId: o.userId, name: o.name, pct: o.pct }));
+  editOwnersBase = (s.owners || []).map(o => ({ userId: o.userId, pct: o.pct }));
   renderEditOwnerRows();
   for (let o of document.getElementById('es-sector').options) if (o.value === s.sector || o.textContent === s.sector) o.selected = true;
   for (let o of document.getElementById('es-vol').options)    if (parseFloat(o.value) === s.vol) o.selected = true;
@@ -1947,24 +1791,25 @@ async function adminSaveStock() {
   const status = document.getElementById('es-status').value;
   const pricePct = document.getElementById('es-pct').value;
   const totalOwners = editOwnerRows.reduce((a, r) => a + r.pct, 0);
-  if (totalOwners > 10) { showMsg('adm-edit-msg', 'Total de % dos donos não pode ultrapassar 10%.', 'err'); return; }
+  if (totalOwners > 10.000001) { showMsg('adm-edit-msg', 'Total de % dos donos não pode ultrapassar 10%.', 'err'); return; }
   try {
-    await PUT(`stocks/${sym}`, { name, sector, desc, vol, status, pricePct, owners: editOwnerRows });
+    await PUT(`stocks/${sym}`, { name, sector, desc, vol, status, pricePct, owners: editOwnerRows, ownersBase: editOwnersBase });
     showMsg('adm-edit-msg', `${IC.check} ${sym} atualizado!`, 'ok');
     await loadMarketState();
-  } catch(e) { showMsg('adm-edit-msg', e.message, 'err'); }
+    await loadEditStock(); // mostra os donos como ficaram
+  } catch(e) { showMsg('adm-edit-msg', escapeHtml(e.message), 'err'); }
 }
 
 async function adminDeleteStock() {
   const sym = document.getElementById('edit-sym-sel').value;
-  if (!sym || !confirm(`Deletar ${sym}?`)) return;
+  if (!sym || !confirm(`Deletar ${sym}?\n\nOs sócios perdem as fatias, sem receber por elas. As propostas abertas voltam para quem fez.`)) return;
   try {
     await DEL(`stocks/${sym}`);
     showMsg('adm-edit-msg', `${IC.check} ${sym} deletado.`, 'ok');
     document.getElementById('edit-stock-form').style.display = 'none';
     await loadMarketState();
     renderAdmin();
-  } catch(e) { showMsg('adm-edit-msg', e.message, 'err'); }
+  } catch(e) { showMsg('adm-edit-msg', escapeHtml(e.message), 'err'); }
 }
 
 async function changeRole(selectEl) {
@@ -2008,12 +1853,12 @@ async function changeRole(selectEl) {
   }
 }
 
-function openBalanceModal(uid, name, currentBalance) {
+function openBalanceModal(uid, name, currentBalance, reserved = 0) {
   const modal = document.getElementById('modal-content');
   modal.className = 'modal';
   modal.innerHTML = `
-    <h2>${IC.wallet} Saldo de ${name}</h2>
-    <p style="color:var(--text3);font-size:12px;margin-bottom:16px">Saldo atual: <span class="mono gold">R$${fmtN(currentBalance)}</span></p>
+    <h2>${IC.wallet} Saldo de ${escapeHtml(name)}</h2>
+    <p style="color:var(--text3);font-size:12px;margin-bottom:16px">Saldo atual: <span class="mono gold">R$${fmtN(currentBalance)}</span>${reserved ? `<br>Reservado em propostas: <span class="mono gold">R$${fmtN(reserved)}</span>. Esse valor volta para o saldo se a proposta for recusada ou cancelada.` : ''}</p>
     <div class="fg"><label>Valor (R$)</label><input type="number" id="bal-val" placeholder="50000" step="0.01" style="width:100%"></div>
     <div class="fg"><label>Operação</label>
       <select id="bal-mode" style="width:100%">
@@ -2159,13 +2004,13 @@ async function openProfileModal(uid) {
         ${bannerHtml}
         <div style="width:70px;height:70px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--s3);overflow:hidden;flex-shrink:0">${photoHtml}</div>
         <div style="flex:1;min-width:0">
-          <div class="${getFontClass()}" style="font-family:'Playfair Display',serif;font-size:20px;font-weight:700;font-style:italic">${p.nick}</div>
-          <div style="font-size:11px;color:var(--text3)">${p.name} · ${formatCountry(p.country)}</div>
+          <div class="${getFontClass()}" style="font-family:'Playfair Display',serif;font-size:20px;font-weight:700;font-style:italic">${escapeHtml(p.nick)}</div>
+          <div style="font-size:11px;color:var(--text3)">${escapeHtml(p.name)} · ${escapeHtml(formatCountry(p.country))}</div>
           <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-top:4px">
             <span class="badge-tip"><span class="tier-badge ${p.wealthTier || 'investidor'}" style="color:${tierColorStr(p.wealthTier || 'investidor')}">${tierBadge(p.wealthTier || 'investidor')} ${tierName(p.wealthTier || 'investidor')}</span><span class="tip-bubble">${tierTooltip(p.wealthTier || 'investidor')}</span></span>
             ${p.role !== 'user' ? `<span class="badge-tip"><span class="role-badge ${p.role}">${roleLabel(p.role)}</span></span>` : ''}${supporterBadge({ hasDonated: p.hasDonated })}
           </div>
-          ${p.bio ? `<div style="font-size:11px;color:var(--text2);margin-top:6px;font-style:italic">"${p.bio}"</div>` : ''}
+          ${p.bio ? `<div style="font-size:11px;color:var(--text2);margin-top:6px;font-style:italic">"${escapeHtml(p.bio)}"</div>` : ''}
         </div>
       </div>
 
@@ -2186,6 +2031,8 @@ async function openProfileModal(uid) {
           <div style="background:var(--s2);padding:10px;border:1px solid var(--border);border-radius:4px"><div class="stat-label">Ativos</div><div class="mono" style="font-size:16px">${p.assetsCount || 0}</div></div>
           <div style="background:var(--s2);padding:10px;border:1px solid var(--border);border-radius:4px"><div class="stat-label">Membro desde</div><div class="mono" style="font-size:12px">${new Date(p.joined).toLocaleDateString('pt-BR')}</div></div>
         </div>
+        ${(p.slices || []).length ? `<div style="font-size:10px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);margin-bottom:8px">Sócio de</div>
+        <div style="margin-bottom:16px">${soProfileHtml(p.slices)}</div>` : ''}
         <div style="font-size:10px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:var(--text3);margin-bottom:6px">Maiores Posições</div>
         ${topHoldingsHtml}
       </div>
@@ -2275,7 +2122,7 @@ async function renderEconomic() {
       dailyList.innerHTML = dailyReport.length
         ? dailyReport.map(r => `<div class="hist-item">
             <span class="sym-tag" style="font-size:10px">${r.fee_type}</span>
-            <span style="font-weight:600">${(r.nick || r.user_id || '?').substring(0, 20)}</span>
+            <span style="font-weight:600">${escapeHtml((r.nick || r.user_id || '?').substring(0, 20))}</span>
             <span class="mono gold" style="margin-left:auto;font-size:11px">-R$${(r.amount||0).toFixed(2)}</span>
             <span style="color:var(--text3);font-size:9px">${fmtDateTimeBR(r.created_at)}</span>
           </div>`).join('')
@@ -2289,7 +2136,7 @@ async function renderEconomic() {
       taxList.innerHTML = wealthTaxes.length
         ? wealthTaxes.map(r => `<div class="hist-item">
             <span class="sym-tag" style="font-size:10px">${r.fee_type}</span>
-            <span style="font-weight:600">${(r.nick || r.user_id || '?').substring(0, 20)}</span>
+            <span style="font-weight:600">${escapeHtml((r.nick || r.user_id || '?').substring(0, 20))}</span>
             <span class="mono gold" style="margin-left:auto;font-size:11px">-R$${(r.amount||0).toFixed(2)}</span>
             <span style="color:var(--text3);font-size:9px">${fmtDateTimeBR(r.created_at)}</span>
           </div>`).join('')

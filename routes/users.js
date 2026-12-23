@@ -1,6 +1,7 @@
 const router = require('express').Router();
 const multer = require('multer');
 const pool   = require('../data/mysql');
+const { cashOf, slicesOf, modeNow, isTeam } = require('../data/socios');
 const { normalizeCountry } = require('../data/countries');
 const { toPublicUser, photoUrlForUser, hasAnyPhoto, hasAnyBanner, bannerDataUrl } = require('../data/user-serialize');
 const { legacyDiskPath } = require('./user-photo');
@@ -79,7 +80,7 @@ router.get('/me', requireAuth, async (req, res) => {
         orphans.push({ sym: r.sym, qty: r.qty });
       }
     }
-    const totalWealth = rows[0].balance + mv;
+    const totalWealth = await cashOf(rows[0].id) + mv;
 
     res.json({ ...toPublicUser(rows[0], { includePhotoData: true }), wealthTier: computeTier(totalWealth), assetsCount: pfRows.length, orphanQty, orphans: orphans.length > 0 ? orphans : undefined });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -97,31 +98,13 @@ router.get('/me/dividends', requireAuth, async (req, res) => {
     const divs = divRows.map(d => ({ ...d, founderId: d.owner_id })); // keep shape for frontend compat
     const total = divs.reduce((a, d) => a + (d.fee || d.fee || 0), 0);
 
-    // Owned stocks from MySQL
-    const [stockRows] = await pool.query('SELECT `sym`, `price`, `name`, `total_revenue` FROM companies WHERE `status` = "active"');
-    const stockMap = {};
-    // MUST uppercase keys — company_owners table stores UPPERCASE symbols
-    stockRows.forEach(s => { if (s && s.sym) stockMap[s.sym.toUpperCase()] = s; });
+    const founded = await slicesOf(uid);
 
-    const [ownerRows] = await pool.query(
-      'SELECT sym, pct FROM company_owners WHERE user_id = ?',
-      [uid]
-    );
-    const ownedStocks = ownerRows.map(o => ({
-      sym: o.sym,
-      name: stockMap[o.sym]?.name || o.sym,
-      pct: o.pct,
-      totalRevenue: stockMap[o.sym]?.total_revenue || 0,
-      price: stockMap[o.sym]?.price || 0
-    }));
-
-    // myListings - ownership listings are handled via /api/stocks/:sym/ownership-listings
     res.json({
       dividends: divs,
       total: Math.round(total * 100) / 100,
-      ownedStocks,
-      founded: ownedStocks,
-      myListings: []
+      ownedStocks: founded,
+      founded
     });
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
@@ -430,7 +413,8 @@ router.get('/:id/public', async (req, res) => {
       };
     }).sort((a, b) => (b.value || 0) - (a.value || 0));
 
-    const totalWealth = hideFinance ? null : user.balance + mv;
+    const cash = await cashOf(uid); // inclui o reservado em propostas de fatia
+    const totalWealth = hideFinance ? null : cash + mv;
     holdings.forEach(h => {
       h.pctOfPortfolio = totalWealth > 0 ? Math.round(h.value / totalWealth * 10000) / 100 : 0;
     });
@@ -457,8 +441,8 @@ router.get('/:id/public', async (req, res) => {
       bio: user.bio,
       role: user.role,
       joined: user.joined,
-      balance: hideFinance ? null : user.balance,
-      cash: hideFinance ? null : user.balance,
+      balance: hideFinance ? null : Math.round(cash * 100) / 100,
+      cash: hideFinance ? null : Math.round(cash * 100) / 100,
       marketValue: hideFinance ? null : Math.round(mv * 100) / 100,
       totalWealth: hideFinance ? null : Math.round(totalWealth * 100) / 100,
       wealthTier: hideFinance ? 'investidor' : computeTier(totalWealth),
@@ -468,6 +452,8 @@ router.get('/:id/public', async (req, res) => {
       sells: Number(txStats.sells) || 0,
       buyVolume: hideFinance ? null : Math.round(Number(txStats.buyVolume) * 100) / 100,
       sellVolume: hideFinance ? null : Math.round(Number(txStats.sellVolume) * 100) / 100,
+      // de quais empresas é sócio e quanto; a renda não vai para cá
+      slices: isTeam(req.session) || await modeNow() !== 'team' ? await slicesOf(uid) : [],
       holdings,
       transactions,
       assetsCount: holdings.length,

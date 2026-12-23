@@ -62,13 +62,18 @@ function escapeHtml(text) {
     .replace(/'/g, '&#39;');
 }
 
+/** Para posts e comentários: o servidor já guarda < e > como &lt; e &gt;, e tratar de novo mostraria "&lt;" na tela. */
+function escapeStored(text) {
+  return escapeHtml(String(text || '').replace(/&lt;/g, '<').replace(/&gt;/g, '>'));
+}
+
 function preserveSocialSpaces(text) {
   return String(text || '').replace(/ {2,}/g, spaces => '&nbsp;'.repeat(spaces.length - 1) + ' ');
 }
 
 function formatSocialText(text) {
   if (!text) return '';
-  let html = escapeHtml(text.trim());
+  let html = escapeStored(text.trim());
   html = preserveSocialSpaces(html);
   html = html
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
@@ -83,8 +88,8 @@ function formatSocialText(text) {
 function formatSocialPreview(text) {
   if (!text) return '';
   let trimmed = String(text || '').replace(/\n/g, ' ').replace(/\*\*|~~|\*/g, '');
-  trimmed = preserveSocialSpaces(trimmed);
-  return trimmed.length > 200 ? trimmed.substring(0, 197).trim() + '…' : trimmed;
+  if (trimmed.length > 200) trimmed = trimmed.substring(0, 197).trim() + '…';
+  return preserveSocialSpaces(escapeStored(trimmed));
 }
 
 function openSocialComposer() {
@@ -164,7 +169,7 @@ function renderSocialPosts(posts) {
     const isLocked = p.is_locked
       ? `<span class="social-badge locked" title="Comentários bloqueados" style="display:inline-flex;align-items:center;gap:3px;color:var(--red2)">${ic.lock} <span style="font-size:9px;font-weight:700;letter-spacing:.5px">BLOQUEADO</span></span>`
       : '';
-    const authorEmoji = p.author ? (p.author.avatar || '🦁') : '🦁';
+    const authorEmoji = normalizeAvatar(p.author && p.author.avatar);
     const authorPhoto = p.author && p.author.photo ? `<img src="${p.author.photo}" alt="${authorEmoji}" style="width:36px;height:36px;border-radius:50%;object-fit:cover;" onerror="this.outerHTML='${authorEmoji}'">` : `<span style="font-size:24px;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:50%;background:var(--s3)">${authorEmoji}</span>`;
     return `<div class="card social-post-card" style="margin-bottom:14px;cursor:pointer" onclick="openSocialPost(${p.id})">
       <div style="display:flex;align-items:flex-start;gap:12px">
@@ -176,7 +181,7 @@ function renderSocialPosts(posts) {
             <span style="font-size:11px;color:var(--text3)">${createdDate}</span>
             ${isPinned}${isLocked}
           </div>
-          <h3 style="font-size:15px;font-weight:700;margin-bottom:6px;color:var(--text)">${escapeHtml(p.title)}</h3>
+          <h3 style="font-size:15px;font-weight:700;margin-bottom:6px;color:var(--text)">${escapeStored(p.title)}</h3>
           <p style="font-size:12px;color:var(--text2);line-height:1.5;max-height:80px;overflow:hidden;text-overflow:ellipsis">${formatSocialPreview(p.content)}</p>
           <div style="display:flex;gap:16px;margin-top:10px;font-size:11px;color:var(--text3)">
             <span>${_sv.heart} ${p.like_count || 0}</span>
@@ -218,7 +223,7 @@ async function openSocialPost(postId) {
     
     const authorName = post.author ? escapeHtml(post.author.nick || post.author.name || 'Anônimo') : 'Anônimo';
   const authorRole = post.author && post.author.role !== 'user' ? escapeHtml(post.author.role) : '';
-  const detailPhoto = post.author && post.author.photo ? `<img src="${post.author.photo}" alt="${authorName}" style="width:48px;height:48px;border-radius:50%;object-fit:cover;">` : `<span style="font-size:32px;display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:50%;background:var(--s3)">${post.author ? (post.author.avatar || '🦁') : '🦁'}</span>`;
+  const detailPhoto = post.author && post.author.photo ? `<img src="${post.author.photo}" alt="${authorName}" style="width:48px;height:48px;border-radius:50%;object-fit:cover;">` : `<span style="font-size:32px;display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:50%;background:var(--s3)">${normalizeAvatar(post.author && post.author.avatar)}</span>`;
   // Status badges for pinned/locked posts
   const detailPinBadge = post.is_pinned
     ? `<span class="social-badge pinned" title="Post fixado" style="display:inline-flex;align-items:center;gap:4px;color:var(--gold2);font-size:10px;padding:2px 8px;background:var(--gold-dim);border-radius:8px">${_sv.pin} FIXADO</span>`
@@ -246,7 +251,7 @@ async function openSocialPost(postId) {
           ${canDeleteThisPost ? `<button class="btn btn-ghost btn-sm" onclick="deleteSocialPost(${postId})" title="${isAdmin && !isOwner ? 'Deletar post (admin)' : 'Deletar'}" style="display:inline-flex;align-items:center;gap:4px;color:var(--red2)">${_sv.trash} <span style="font-size:10px">Deletar</span></button>` : ''}
         </div>` : ''}
       </div>
-      <h2 style="font-family:'Playfair Display',serif;font-size:22px;font-weight:700;margin-bottom:8px">${post.title}</h2>
+      <h2 style="font-family:'Playfair Display',serif;font-size:22px;font-weight:700;margin-bottom:8px">${escapeStored(post.title)}</h2>
       ${detailBadges}
       <div style="font-size:13px;line-height:1.8;color:var(--text2);margin-bottom:16px;word-wrap:break-word">${formatSocialText(post.content)}</div>
       <div style="display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border);flex-wrap:wrap;align-items:center">
@@ -311,10 +316,10 @@ function renderCommentThread(comment, depth = 0) {
   
   let html = `<div style="${margin};padding:10px 0;border-bottom:1px solid rgba(255,255,255,.05)">
     <div style="display:flex;gap:8px">
-      <span style="font-size:16px;flex-shrink:0">${comment.author ? (comment.author.avatar || '🦁') : '🦁'}</span>
+      <span style="font-size:16px;flex-shrink:0">${normalizeAvatar(comment.author && comment.author.avatar)}</span>
       <div style="flex:1">
         <div style="font-size:11px;color:var(--text3);margin-bottom:4px">
-          <strong>${comment.author ? comment.author.nick || comment.author.name : 'Anônimo'}</strong> · ${createdDate}
+          <strong>${escapeHtml((comment.author && (comment.author.nick || comment.author.name)) || 'Anônimo')}</strong> · ${createdDate}
         </div>
         <div style="font-size:12px;line-height:1.6;margin-bottom:6px">${formatSocialText(comment.content)}</div>
         <div style="display:flex;gap:8px;font-size:11px">
@@ -537,7 +542,7 @@ function renderNotifications(notifications) {
     <div style="padding:12px 14px;border-bottom:1px solid var(--border);cursor:pointer;transition:background .15s;background:${n.is_read ? 'transparent' : 'var(--gold-dim)'}" onmouseover="this.style.background='var(--s2)'" onmouseout="this.style.background='${n.is_read ? 'transparent' : 'var(--gold-dim)'}'">
       <div style="display:flex;justify-content:space-between;align-items:flex-start">
         <div style="flex:1">
-          <div style="font-size:12px;font-weight:600;margin-bottom:2px">${n.message}</div>
+          <div style="font-size:12px;font-weight:600;margin-bottom:2px">${escapeHtml(n.message)}</div>
           <div style="font-size:10px;color:var(--text3)">${new Date(n.created_at).toLocaleDateString('pt-BR', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
         </div>
         <button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();deleteNotification(${n.id})" style="font-size:10px;padding:2px 6px">×</button>
@@ -605,7 +610,10 @@ async function openNotificationLink(notificationId) {
     if (!notif) return;
     
     // Navigate based on type
-    if (notif.reference_type === 'update') {
+    if (notif.reference_type === 'socios') {
+      soTab = notif.type === 'SLICE_PROPOSAL' ? 'propostas' : notif.type === 'SLICE_REFUNDED' ? 'comprar' : 'fatias';
+      showPage('socios');
+    } else if (notif.reference_type === 'update') {
       currentSocialType = 'update';
       currentSocialTab = 'updates';
       showPage('social');
