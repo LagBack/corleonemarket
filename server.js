@@ -9,6 +9,10 @@ const fs = require('fs');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// Um erro não previsto num pedido fica no log; sem isto, ele derruba o servidor inteiro
+process.on('unhandledRejection', e => console.error('Erro não tratado:', e));
+
 const isProd = process.env.NODE_ENV === 'production';
 
 app.set('trust proxy', 1);
@@ -81,6 +85,7 @@ app.get('/api/users/:id/banner', serveUserBanner);
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/market', require('./routes/market'));
 app.use('/api/stocks', require('./routes/stocks'));
+app.use('/api/socios', require('./routes/socios'));
 app.use('/api/users', require('./routes/users'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/economic', require('./routes/economic'));

@@ -4,6 +4,7 @@
 const pool = require('./mysql');
 const config = require('./economic-config');
 const usersStore = require('./users-store');
+const { cashOf, releaseForFee, isRetryable, retryDelay } = require('./socios');
 const { logAdmin, TZ } = require('./admin-log');
 
 // Hora (de Brasília) da cobrança automática. 0 = meia-noite, o mesmo momento de
@@ -43,7 +44,9 @@ function formatCurrency(value) {
 }
 
 /**
- * Compute a user's total net worth = cash balance + portfolio market value
+ * Compute a user's total net worth = cash balance + money reserved in slice proposals + portfolio market value.
+ * A fatia de empresa em si não conta (regra do jogo), mas o dinheiro reservado conta: sem isso,
+ * bastaria fazer uma proposta enorme antes da meia-noite e cancelar depois para não pagar a taxa.
  */
 async function computeNetWorth(uid) {
   const user = await usersStore.getUserById(uid);
@@ -68,7 +71,7 @@ async function computeNetWorth(uid) {
     console.warn(`⚠️ Orphaned portfolio for user ${uid}: holdings in [${orphanSyms.join(', ')}] — no matching active company`);
   }
 
-  const netWorth = user.balance + mv;
+  const netWorth = await cashOf(uid) + mv;
   return { netWorth: Math.round(netWorth * 100) / 100, cash: user.balance, marketValue: Math.round(mv * 100) / 100 };
 }
 
@@ -216,7 +219,15 @@ async function liquidateStocksForFee(uid, amountNeeded, db = pool) {
  * @returns {Promise<null | { due: number, collected: number, stockLiquidated: Array }>}
  *          null quando o usuário já foi cobrado neste dia/ciclo.
  */
-async function chargeUserFee(user, feeType, due, netWorth, keyColumn, key) {
+async function chargeUserFee(...args) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await chargeUserFeeOnce(...args); }
+    catch (e) { if (!isRetryable(e) || attempt >= 6) throw e; } // outro pedido mexeu no mesmo registro
+    await retryDelay(attempt);
+  }
+}
+
+async function chargeUserFeeOnce(user, feeType, due, netWorth, keyColumn, key) {
   const uid = String(user.id);
   const conn = await pool.getConnection();
   try {
@@ -236,6 +247,8 @@ async function chargeUserFee(user, feeType, due, netWorth, keyColumn, key) {
       return null;
     }
 
+    // Se o saldo livre não cobre, propostas abertas voltam para o saldo antes da cobrança
+    await releaseForFee(conn, uid, due);
     const [rows] = await conn.query('SELECT balance FROM users WHERE id = ? FOR UPDATE', [uid]);
     if (!rows.length) { await conn.rollback(); return null; }
 

@@ -365,7 +365,6 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
 }
 .bottom-nav-btn .bn-icon{font-size:18px;line-height:1}
 .bottom-nav-btn.active{color:var(--gold2);background:var(--gold-dim)}
-.bottom-nav-btn.admin-only,.bottom-nav-btn.dev-only{display:none}
 
 @media(max-width:768px){
   .auth-wrap{width:100%;max-width:420px;padding:0 16px}
@@ -424,6 +423,90 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
   .grid4,.grid3{grid-template-columns:1fr}
   .bottom-nav-btn{font-size:8px}
   .bottom-nav-btn .bn-icon{font-size:16px}
+}
+/* ── SÓCIOS ── só variáveis de cor, para valer nos três temas */
+:root,[data-theme="very-dark"]{--sale:#5dade2}
+[data-theme="light"]{--sale:#2471a3}
+.so-page,.so-modal,#admin-socios-zone{font-size:13px;line-height:1.5}
+.so-page{display:flex;flex-direction:column;gap:14px}
+.so-page>div:empty{display:none}
+.so-dim{color:var(--text2)}
+.so-small{font-size:11px}
+.so-gold{color:var(--gold2)}
+.so-green{color:var(--green2)}
+.so-red{color:var(--red2)}
+.so-sale{color:var(--sale)}
+.so-min{min-width:0}
+.so-name{display:block;font-weight:600}
+.so-cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.so-line{display:flex;align-items:center;gap:10px;min-width:0}
+.so-card{display:flex;flex-direction:column;gap:12px}
+.so-card .trade-info-box,.so-modal .trade-info-box,.so-list>.trade-info-box,.trade-info-box.so-card{margin:0}
+.so-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.so-bars{gap:16px 28px}
+.so-top{border-top:1px solid var(--border);padding-top:12px}
+.so-price{display:flex;justify-content:space-between;align-items:flex-end;gap:10px}
+.so-btns{display:flex;gap:8px}
+.so-btns .btn{flex:1}
+#so-log-filters .btn{flex:0 1 auto}
+.so-page .btn,.so-modal .btn{justify-content:center}
+#so-tabs{margin:0;border:1px solid var(--border);max-width:560px}
+#so-tabs .auth-tab{min-height:42px;padding:8px 2px;letter-spacing:.5px}
+#so-tabs .auth-tab:not(.active),.so-page .btn-ghost,.so-modal .btn-ghost,#so-log-filters .btn-ghost{color:var(--text2)}
+.so-person{display:flex;align-items:center;gap:10px;min-width:0;padding:0;border:0;background:none;color:inherit;font:inherit;font-size:14px;line-height:1.4;text-align:left;cursor:pointer}
+.so-person .so-min,.so-line>.so-min{display:block}
+.so-line>.so-line{display:flex}
+.so-person .so-name{overflow-wrap:anywhere}
+.so-person:hover .so-name{color:var(--gold2)}
+.so-person .so-dim{display:block}
+.so-ex{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;font-size:13px}
+.so-ex .mono{font-size:15px}
+.so-page .tib-row,.so-modal .tib-row,#so-log-side .tib-row{font-size:12px;gap:12px}
+.so-page .tib-row:last-child,.so-modal .tib-row:last-child{margin-bottom:0}
+.so-page .tib-row .mono,.so-modal .tib-row .mono{white-space:nowrap}
+.so-bar{display:flex;gap:2px;height:10px;margin:7px 0 5px;border-radius:4px;overflow:hidden;background:var(--s3)}
+.so-bar i{display:block;height:100%;background:var(--gold)}
+.so-bar i.sale{background:var(--sale)}
+.so-caution{font-size:12px;font-weight:600}.so-caution:not(:empty){margin-top:8px}[data-theme="light"] .so-caution{color:var(--gold3)}
+.so-note{font-size:11px;margin-top:14px;padding-top:10px;border-top:1px solid var(--border)}
+.so-modal{display:flex;flex-direction:column;gap:14px}
+.so-modal h2{margin-bottom:0;overflow-wrap:anywhere}
+.so-range{width:100%;height:32px;margin:0;padding:0;appearance:none;-webkit-appearance:none;background:none;cursor:pointer}
+.so-range::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:var(--s4);border:1px solid var(--border2)}
+.so-range::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-9px;border-radius:50%;background:var(--gold);border:2px solid var(--s1)}
+.so-range::-moz-range-track{height:6px;border-radius:3px;background:var(--s4)}
+.so-range::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:var(--gold);border:2px solid var(--s1)}
+.so-person:focus-visible,.so-link:focus-visible,.so-logrow:focus-visible,.so-range:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.so-two{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;align-items:start}
+.so-link{padding:6px 0;border:0;background:none;color:inherit;font:600 12px 'DM Sans',sans-serif;text-align:left;cursor:pointer}
+.so-link:hover{color:var(--gold2)}
+.so-on td{background:var(--s2)}
+.so-only-m{display:none}
+.so-logrow{display:flex;flex-direction:column;gap:5px;width:100%;padding:12px;background:var(--s2);border:1px solid var(--border);border-radius:4px;color:var(--text);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.so-logrow>span{display:flex;justify-content:space-between;align-items:center;gap:10px;min-width:0}
+a.btn{text-decoration:none}
+/* ícones sem tamanho próprio na janela e no botão de saldo da Admin */
+.modal h2>svg,#users-tbl .btn>svg{width:16px;height:16px;flex:none;vertical-align:-2px;margin-right:6px}
+@media(max-width:1420px){.hn-btn{padding:5px 7px}}
+/* Equipe tem 3 botões a mais: sem os ícones, Admin e Dev cabem na tela do notebook */
+@media(max-width:1660px){:has(>.hn-btn.admin-only:not([style*="none"]))>.hn-btn .nav-i{display:none}}
+@media(max-width:1420px){:has(>.hn-btn.admin-only:not([style*="none"]))>.hn-btn{padding:5px 5px;letter-spacing:.2px}}
+@media(max-width:900px){
+  .so-two{grid-template-columns:minmax(0,1fr)}
+  #so-log-side,.so-only-d{display:none}
+  .so-only-m.so-card{display:flex;gap:8px}
+}
+@media(max-width:768px){
+  .so-list{grid-template-columns:minmax(0,1fr)}
+  .so-ex{grid-template-columns:minmax(0,1fr);gap:8px}
+  .so-ex>div{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+  .so-ex .mono{white-space:nowrap}
+  #so-stats,#so-log-stats{grid-template-columns:1fr 1fr}
+  #so-stats .stat,#so-log-stats .stat{padding:12px}
+  .so-modal{padding:20px}
+  /* 7 botões no menu: dividem a largura; os da equipe ficam ao lado, rolando */
+  .bottom-nav-btn{flex:1 0 46px;min-width:0;padding:6px 0;font-size:8px}
+  .bottom-nav-btn.admin-only,.bottom-nav-btn.dev-only{flex:0 0 auto;padding:6px 8px}
 }
 </style>
 </head>
@@ -497,6 +580,7 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
       <button class="hn-btn active" data-page="market" onclick="showPage('market')"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg> Mercado</button>
       <button class="hn-btn" data-page="trade" onclick="showPage('trade')"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg> Negociar</button>
       <button class="hn-btn" data-page="portfolio" onclick="showPage('portfolio')"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg> Portfólio</button>
+      <button class="hn-btn so-nav" data-page="socios" style="display:none" onclick="showPage('socios')"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg> Sócios</button>
       <button class="hn-btn" data-page="ranking" onclick="showPage('ranking')"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="12" width="4" height="9" rx="1"/><rect x="10.5" y="6" width="4" height="15" rx="1"/><rect x="16" y="2" width="4" height="19" rx="1"/></svg> Ranking</button>
       <button class="hn-btn" data-page="profile" onclick="showPage('profile')"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg> Perfil</button>
       <button class="hn-btn" data-page="social" onclick="showPage('social')"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> Social</button>
@@ -717,7 +801,7 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
       </div>
       <div class="grid2">
         <div class="card">
-          <div class="card-title"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg> Participação nas Empresas</div>
+          <div class="card-title"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg> Ações em carteira</div>
           <div style="position:relative;height:260px;display:flex;align-items:center;justify-content:center">
             <canvas id="pieChart" style="max-height:240px"></canvas>
             <div id="pie-empty" style="display:none;color:var(--text3);font-size:13px;position:absolute">Sem ativos em carteira</div>
@@ -732,39 +816,32 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
       </div>
     </div>
 
-    <!-- P2P OWNERSHIP -->
-    <div class="page" id="p-p2p">
-      <div class="grid2">
-        <div>
-          <div class="card" style="margin-bottom:14px">
-            <div class="card-title"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 20h20V8l-6 4V8l-6 4V4H2z"/><rect x="6" y="14" width="3" height="3"/><rect x="15" y="14" width="3" height="3"/></svg> Minhas Participações</div>
-            <div id="my-ownership-list"></div>
-          </div>
-          <div class="card">
-            <div class="card-title"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg> Vender Participação</div>
-            <div class="fg"><label>Empresa</label><select id="sell-own-sym" onchange="updateSellOwnershipInfo()" style="width:100%"><option value="">— Selecionar —</option></select></div>
-            <div id="sell-own-info" style="margin-bottom:10px"></div>
-            <div class="form-row">
-              <div class="fg"><label>% a vender</label><input type="number" id="sell-own-pct" placeholder="0.010" step="0.001" min="0.001" oninput="updateSellOwnershipInfo()"></div>
-              <div class="fg"><label>Preço pedido (R$)</label><input type="number" id="sell-own-price" placeholder="500.00" step="0.01" min="0.01"></div>
-            </div>
-            <button class="btn btn-gold" style="width:100%" onclick="createOwnershipOffer()">Publicar Oferta</button>
-            <div id="sell-own-msg" style="margin-top:8px"></div>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-title"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg> Mercado de Participações <span class="ct-badge" id="offers-ct">0</span></div>
-          <p style="font-size:11px;color:var(--text3);margin-bottom:12px;line-height:1.6">Compre participações de empresas de outros players. Donos recebem taxa de cada trade nessa ação — é renda passiva real.</p>
-          <div id="ownership-market-list"></div>
-        </div>
+    <!-- SÓCIOS (conteúdo em /js/socios.js) -->
+    <div class="page" id="p-socios">
+      <div class="so-page">
+        <div id="so-notice"></div>
+        <div class="grid4" id="so-stats"></div>
+        <div id="so-intro"></div>
+        <div class="auth-tabs" id="so-tabs"></div>
+        <div id="so-msg"></div>
+        <div class="so-page" id="so-body"></div>
       </div>
     </div>
 
     <!-- ADMIN -->
     <div class="page" id="p-admin">
-      <div class="admin-zone" id="admin-ownership-zone">
-        <h3 class="gold"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 20h20V8l-6 4V8l-6 4V4H2z"/><rect x="6" y="14" width="3" height="3"/><rect x="15" y="14" width="3" height="3"/></svg> Participações</h3>
-        <div id="admin-ownership-content"></div>
+      <div class="admin-zone" id="admin-socios-zone">
+        <h3 class="gold">Sócios</h3>
+        <div id="so-state"></div>
+        <div id="so-state-msg"></div>
+        <h3 style="justify-content:space-between"><span>Registro das negociações</span><a class="btn btn-dark btn-sm" id="so-log-csv" href="/api/socios/log.csv" download>Baixar planilha</a></h3>
+        <p class="so-dim" style="font-size:12px;margin-bottom:12px">Tudo o que acontece com as fatias. Ninguém consegue editar ou apagar pelo site.</p>
+        <div class="grid4" id="so-log-stats" style="margin-bottom:12px"></div>
+        <div class="btns-row" id="so-log-filters" style="gap:6px;margin-bottom:12px"></div>
+        <div class="so-two">
+          <div id="so-log-list" style="max-height:460px;overflow:auto;min-width:0"></div>
+          <aside class="trade-info-box so-card" id="so-log-side"></aside>
+        </div>
       </div>
 
       <div class="admin-zone">
@@ -1057,6 +1134,7 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
     <button type="button" class="bottom-nav-btn active" data-page="market" onclick="showPage('market')"><svg class="bn-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><span>Mercado</span></button>
     <button type="button" class="bottom-nav-btn" data-page="trade" onclick="showPage('trade')"><svg class="bn-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg><span>Negociar</span></button>
     <button type="button" class="bottom-nav-btn" data-page="portfolio" onclick="showPage('portfolio')"><svg class="bn-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg><span>Carteira</span></button>
+    <button type="button" class="bottom-nav-btn so-nav" data-page="socios" style="display:none" onclick="showPage('socios')"><svg class="bn-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg><span>Sócios</span></button>
     <button type="button" class="bottom-nav-btn" data-page="ranking" onclick="showPage('ranking')"><svg class="bn-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="12" width="4" height="9" rx="1"/><rect x="10.5" y="6" width="4" height="15" rx="1"/><rect x="16" y="2" width="4" height="19" rx="1"/></svg><span>Ranking</span></button>
     <button type="button" class="bottom-nav-btn" data-page="profile" onclick="showPage('profile')"><svg class="bn-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span>Perfil</span></button>
       <button type="button" class="bottom-nav-btn" data-page="social" onclick="showPage('social')"><svg class="bn-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Social</span></button>
@@ -1073,6 +1151,7 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
 
 <script src="/js/app.js"></script>
 <script src="/js/social-notifications.js"></script>
+<script src="/js/socios.js"></script>
 <style>
 /* ════════════ SOCIAL SYSTEM STYLES ════════════ */
 .social-tab{padding:8px 16px;border:none;background:transparent;color:var(--text3);cursor:pointer;font-family:'DM Sans',sans-serif;font-size:12px;font-weight:600;letter-spacing:.5px;text-transform:uppercase;border-radius:4px;transition:all .15s}

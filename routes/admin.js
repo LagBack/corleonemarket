@@ -10,6 +10,7 @@ const { normalizeRole } = require('../data/roles');
 const { computeTier }    = require('../data/tiers');
 const simulator = require('../data/simulator');
 const { logAdmin } = require('../data/admin-log');
+const { reservedMap, reservedOf, closeAccount, withTx, lockUsers } = require('../data/socios');
 
 const uploadMem = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
@@ -79,6 +80,7 @@ router.get('/users', requireMod, async (req, res) => {
       pfMap[r.user_id][r.sym.toUpperCase()] = r.qty;
     });
 
+    const reserved = await reservedMap();
     res.json(rows.map(u => {
       let mv = 0;
       let orphanMv = 0;
@@ -91,7 +93,7 @@ router.get('/users', requireMod, async (req, res) => {
           orphans.push({ sym, qty });
         }
       });
-      return { ...toPublicUser(u), wealthTier: computeTier(u.balance + mv), orphanMv, orphans: orphans.length > 0 ? orphans : undefined };
+      return { ...toPublicUser(u), reserved: reserved[u.id] || 0, wealthTier: computeTier(u.balance + (reserved[u.id] || 0) + mv), orphanMv, orphans: orphans.length > 0 ? orphans : undefined };
     }));
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
@@ -197,15 +199,20 @@ router.put('/users/:id/balance', requireMod, async (req, res) => {
   const amt = parseFloat(balance);
   if (isNaN(amt)) return res.status(400).json({ error: 'Valor inválido.' });
   try {
-    const [rows] = await pool.query('SELECT id, nick, name, balance FROM users WHERE id = ?', [req.params.id]);
-    if (!rows.length) return res.status(404).json({ error: 'Usuário não encontrado.' });
-    const target = rows[0];
-    const currentBal = parseFloat(target.balance) || 0;
-    let newBalance;
-    if (mode === 'add')           newBalance = Math.round((currentBal + amt) * 100) / 100;
-    else if (mode === 'subtract') newBalance = Math.max(0, Math.round((currentBal - amt) * 100) / 100);
-    else                          newBalance = Math.max(0, Math.round(amt * 100) / 100);
-    await pool.query('UPDATE users SET `balance` = ? WHERE `id` = ?', [newBalance, req.params.id]);
+    // Com trava: uma venda ou um repasse no mesmo instante não pode ser apagado pelo ajuste
+    const done = await withTx(async conn => {
+      const target = (await lockUsers(conn, [req.params.id]))[req.params.id];
+      if (!target) return null;
+      const currentBal = parseFloat(target.balance) || 0;
+      let newBalance;
+      if (mode === 'add')           newBalance = Math.round((currentBal + amt) * 100) / 100;
+      else if (mode === 'subtract') newBalance = Math.max(0, Math.round((currentBal - amt) * 100) / 100);
+      else                          newBalance = Math.max(0, Math.round(amt * 100) / 100);
+      await conn.query('UPDATE users SET `balance` = ? WHERE `id` = ?', [newBalance, req.params.id]);
+      return { target, newBalance };
+    });
+    if (!done) return res.status(404).json({ error: 'Usuário não encontrado.' });
+    const { target, newBalance } = done;
 
     // Recompute wealth_tier from balance + portfolio market value
     const [stockRows] = await pool.query('SELECT `sym`, `price` FROM companies WHERE `status` = "active"');
@@ -224,7 +231,7 @@ router.put('/users/:id/balance', requireMod, async (req, res) => {
         orphans.push({ sym: r.sym, qty: r.qty });
       }
     }
-    const totalWealth = newBalance + mv;
+    const totalWealth = newBalance + await reservedOf(req.params.id) + mv;
     const newTier = computeTier(totalWealth);
     await pool.query('UPDATE users SET `wealth_tier` = ? WHERE `id` = ?', [newTier, req.params.id]);
 
@@ -241,6 +248,7 @@ router.delete('/users/:id', requireAdmin, async (req, res) => {
     if (!rows.length) return res.status(404).json({ error: 'Usuário não encontrado.' });
     const target = rows[0];
     if (target.role === 'dev') return res.status(403).json({ error: 'Usuários Dev não podem ser deletados.' });
+    await closeAccount(req.params.id); // devolve o que outros jogadores reservaram para ele
     await pool.query('DELETE FROM users WHERE `id` = ?', [req.params.id]);
     await logAdmin(`Usuário ${target.email} DELETADO por ${req.session.userId}`);
     res.json({ ok: true });
