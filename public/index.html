@@ -144,7 +144,7 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px}
 .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
-@media(max-width:900px){.grid4{grid-template-columns:1fr 1fr}.grid2{grid-template-columns:1fr}}
+@media(max-width:900px){.grid4{grid-template-columns:1fr 1fr}.grid2{grid-template-columns:minmax(0,1fr)}}
 
 /* ── CARDS ── */
 .card{background:var(--s1);border:1px solid var(--border);border-radius:var(--radius);padding:16px}
@@ -382,7 +382,10 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
   .app-body{padding:12px 12px 80px}
   .bottom-nav{display:flex}
   .grid4,.grid3{grid-template-columns:1fr 1fr}
-  .grid2{grid-template-columns:1fr}
+  /* minmax(0,…): sem isso, uma ordem de valor alto alarga a coluna e corta a tela */
+  .grid2{grid-template-columns:minmax(0,1fr)}
+  .hist-item{flex-wrap:wrap}
+  .bottom-nav-btn{flex:1 0 auto;padding:6px 4px}
   .stat-val{font-size:20px}
   .chart-wrap{height:200px}
   .profile-hero{flex-direction:column;text-align:center;padding:16px}
@@ -415,6 +418,9 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
   .owner-add-btns button{width:100%;min-height:44px}
 }
 @media(max-width:400px){
+  .hdr-right{gap:6px}
+  .btn-logout{padding:6px 8px}
+  .uname{max-width:60px}
   .grid4,.grid3{grid-template-columns:1fr}
   .bottom-nav-btn{font-size:8px}
   .bottom-nav-btn .bn-icon{font-size:16px}
