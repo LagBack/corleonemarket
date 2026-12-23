@@ -327,6 +327,10 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
 .prof-tx-list{max-height:280px;overflow-y:auto}
 
 /* ── THEME MENU ── */
+.hdr-pop{position:relative;height:100%;display:flex;align-items:center;justify-content:center}
+/* display fica no próprio elemento: o JS abre e fecha */
+.notif-menu{position:absolute;top:100%;right:0;width:360px;max-height:min(420px,calc(100vh - 70px));background:var(--s1);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 8px 30px rgba(0,0,0,.45);z-index:70;flex-direction:column;overflow:hidden;overflow-wrap:anywhere}
+.notif-x{flex-shrink:0;justify-content:center;font-size:10px;padding:2px 6px}
 .tm{position:absolute;top:calc(100% + 6px);right:0;background:var(--s1);border:1px solid var(--border2);border-radius:var(--radius);padding:4px;z-index:100;display:none;min-width:170px;box-shadow:0 12px 32px rgba(0,0,0,.35)}
 .tm.open{display:block}
 .tm-item{display:flex;align-items:center;gap:8px;width:100%;padding:8px 12px;border:none;background:transparent;color:var(--text2);cursor:pointer;font-family:'DM Sans',sans-serif;font-size:12px;text-align:left;border-radius:3px;transition:all .15s}
@@ -374,7 +378,13 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
   .app-logo{margin-right:8px;font-size:15px}
   .hn{display:none}
   .hdr-right{margin-left:0;width:100%;justify-content:space-between}
+  /* O sino e o sol ficam no meio da linha: o painel se alinha à tela, e o menu de temas abre para a direita */
+  #notif-wrap{position:static}
+  .notif-menu{left:8px;right:8px;top:calc(100% + 4px);width:auto;max-width:420px;margin:0 auto;max-height:min(420px,calc(100vh - 190px));max-height:min(420px,calc(100dvh - 190px))}
+  .notif-x{min-width:44px;margin-left:10px;font-size:16px}
+  .tm{left:0;right:auto}
   .uname{max-width:72px}
+  .user-chip{min-width:0} /* nome comprido encolhe, em vez de empurrar o "Sair" para fora da tela */
   .btn-logout{padding:6px 12px;font-size:12px}
   .mkt-pill{font-size:9px;padding:4px 8px}
   .ticker-bar{display:none}
@@ -591,7 +601,7 @@ a.btn{text-decoration:none}
     <div class="hdr-right">
       <div class="mkt-pill open" id="mkt-status">● ABERTO</div>
       <!-- THEME SELECTOR -->
-      <div style="position:relative;height:100%;display:flex;align-items:center;justify-content:center" id="theme-wrap">
+      <div class="hdr-pop" id="theme-wrap">
         <button class="btn btn-ghost" id="theme-btn" onclick="toggleThemeMenu()" title="Trocar tema"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg></button>
         <div class="tm" id="theme-menu">
           <button class="tm-item" data-theme="default" onclick="setTheme('default')"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg> Padrão</button>
@@ -601,9 +611,9 @@ a.btn{text-decoration:none}
       </div>
       <!-- /THEME SELECTOR -->
       <!-- NOTIFICATION BELL -->
-      <div style="position:relative;height:100%;display:flex;align-items:center;justify-content:center" id="notif-wrap">
+      <div class="hdr-pop" id="notif-wrap">
         <button class="btn btn-ghost" id="notif-btn" onclick="toggleNotifMenu()" title="Notificações" style="position:relative"><svg class="nav-i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg><span id="notif-badge" style="display:none;position:absolute;top:0;right:2px;background:#e74c3c;color:#fff;font-size:9px;font-weight:700;border-radius:6px;padding:0 4px;min-width:14px;text-align:center;line-height:1.2">0</span></button>
-        <div class="notif-menu" id="notif-menu" style="display:none;position:absolute;top:100%;right:0;width:360px;max-height:420px;background:var(--s1);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 8px 30px rgba(0,0,0,.45);z-index:70;flex-direction:column;overflow:hidden;">
+        <div class="notif-menu" id="notif-menu" style="display:none">
           <div style='display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--border)'>
             <span style="font-size:13px;font-weight:600">Notificações</span>
             <button class="btn btn-ghost btn-sm" onclick="markAllRead()" style="font-size:10px;padding:2px 8px;">Marcar todas como lidas</button>
@@ -1187,7 +1197,6 @@ a.btn{text-decoration:none}
 .comment-replies{margin-left:20px;margin-top:6px}
 /* Social modal */
 #social-post-modal .modal-content-inner{padding:0}
-.notif-menu{ /* allow JS to control visibility */ }
 .notif-item{display:flex;gap:10px;padding:10px 14px;border-bottom:1px solid var(--border);cursor:pointer;transition:background .15s;align-items:flex-start}
 .notif-item:hover{background:var(--s3)}
 .notif-item.unread{background:var(--gold-dim)}

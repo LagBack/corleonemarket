@@ -545,7 +545,7 @@ function renderNotifications(notifications) {
           <div style="font-size:12px;font-weight:600;margin-bottom:2px">${escapeHtml(n.message)}</div>
           <div style="font-size:10px;color:var(--text3)">${new Date(n.created_at).toLocaleDateString('pt-BR', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</div>
         </div>
-        <button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();deleteNotification(${n.id})" style="font-size:10px;padding:2px 6px">×</button>
+        <button class="btn btn-ghost btn-sm notif-x" onclick="event.stopPropagation();deleteNotification(${n.id})" aria-label="Apagar notificação">×</button>
       </div>
       <button class="btn btn-ghost btn-sm" onclick="openNotificationLink(${n.id})" style="width:100%;margin-top:6px;justify-content:center;font-size:10px">Ver</button>
     </div>
