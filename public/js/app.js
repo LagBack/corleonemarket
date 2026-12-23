@@ -1917,12 +1917,16 @@ async function adminCreateStock() {
   } catch(e) { showMsg('adm-create-msg', e.message, 'err'); }
 }
 
-function loadEditStock() {
+async function loadEditStock() {
   const sym  = document.getElementById('edit-sym-sel').value;
   const form = document.getElementById('edit-stock-form');
-  if (!sym) { form.style.display = 'none'; return; }
-  const s = stocks.find(x => x.sym === sym);
-  if (!s) { form.style.display = 'none'; return; }
+  form.style.display = 'none';
+  if (!sym) return;
+  // market/state não traz os donos; sem eles, salvar apagaria os donos da empresa
+  let s;
+  try { s = (await GET('stocks')).find(x => x.sym === sym); }
+  catch (e) { alert(e.message); return; }
+  if (!s || document.getElementById('edit-sym-sel').value !== sym) return;
   form.style.display = 'block';
   document.getElementById('es-name').value = s.name;
   document.getElementById('es-desc').value = s.desc || '';

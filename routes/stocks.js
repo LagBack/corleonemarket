@@ -195,9 +195,11 @@ router.put('/:sym', requireMod, async (req, res) => {
       setClauses.push("\`" + k.replace(/`/g, '') + "\` = ?");
       values.push(v);
     }
-    values.push(Date.now()); // updated
+    setClauses.push('`updated` = ?');
+    values.push(Date.now());
     values.push(sym);
-    await pool.query(`UPDATE companies SET ${setClauses.join(', ')} WHERE \`sym\` = ?`, values);
+    const [result] = await pool.query(`UPDATE companies SET ${setClauses.join(', ')} WHERE \`sym\` = ?`, values);
+    if (!result.affectedRows) throw new Error('Nada foi salvo. Tente de novo.');
 
     if (owners !== undefined) {
       const validated = await validateOwners(owners);
