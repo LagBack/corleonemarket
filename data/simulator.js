@@ -5,6 +5,7 @@ const { withTx } = require('./socios');
 const { logAdmin, TZ } = require('./admin-log');
 
 const TICK_MS = 2500;
+const CLAIM_MS = TICK_MS * 0.8;     // com mais de uma cópia do servidor ligada, só uma move os preços
 const STUCK_MS = 60000;             // passo que não termina em 1 min: conexão com o banco travada
 const FEE_CHECK_MS = 60000;         // verifica uma vez por minuto se há cobrança pendente
 const HISTORY_EVERY  = 10;          // o gráfico ganha um ponto a cada 10 passos (25 s)…
@@ -14,6 +15,7 @@ let eventTimer     = null;
 let feeTimer       = null;
 let tickCount      = 0;
 let runningSince   = 0;             // início do passo em andamento
+let lastStepAt     = 0;             // quando esta cópia do servidor moveu os preços pela última vez
 let lastError      = '';
 
 // ── Random market events ──
@@ -64,8 +66,12 @@ async function tick() {
   if (runningSince && started - runningSince < STUCK_MS) return; // o anterior ainda está gravando
   runningSince = started;
   try {
-    const [[market]] = await pool.query('SELECT `open` FROM market_state WHERE `id` = 1');
-    if (market && market.open) await runStep();
+    // A cópia que marca o passo primeiro move os preços; as outras pulam a vez. Sem isso, duas cópias
+    // ligadas dobram a velocidade do mercado. Data no futuro (relógio acertado) não pode parar tudo.
+    const [claim] = await pool.query(
+      'UPDATE market_state SET `updated` = ? WHERE `id` = 1 AND `open` = 1 AND (`updated` <= ? OR `updated` > ?)',
+      [started, started - CLAIM_MS, started + STUCK_MS]);
+    if (claim.affectedRows) await runStep();
     lastError = '';
   } catch (e) {
     if (e.message !== lastError) console.error('Simulador:', e.message); // o mesmo erro a cada 2,5 s encheria o log
@@ -80,7 +86,7 @@ async function tick() {
  * ou uma mudança da Admin no mesmo instante espera a vez, em vez de ser apagada pelo passo.
  */
 async function runStep() {
-  const now = Date.now();
+  const now = lastStepAt = Date.now();
   const addPoint = ++tickCount % HISTORY_EVERY === 0;
 
   const newDay = await withTx(async conn => {
@@ -131,6 +137,7 @@ async function runStep() {
 
 // Fire a random news event on one stock every ~90s
 async function fireRandomEvent() {
+  if (Date.now() - lastStepAt > 2 * TICK_MS) return; // é outra cópia que está movendo os preços
   try {
     const [[market]] = await pool.query('SELECT `open` FROM market_state WHERE `id` = 1');
     if (!market || !market.open) return;
