@@ -365,7 +365,7 @@ function validateRegisterEmail() {
 
 async function doLogout() {
   await POST('auth/logout').catch(() => {});
-  CU = null; stocks = []; priceHistory = {};
+  CU = null; stocks = []; priceHistory = {}; pfData = null;
   soData = null; soTab = 'comprar'; soSetMode(); // aba Sócios: nada da conta que saiu
   clearInterval(pollInterval);
   clearInterval(keepAliveInterval);
@@ -524,8 +524,10 @@ async function loadMarketState() {
     updateMktBadge(data.open);
     renderAll(data);
     updateTicker();
-    const mktActive = document.getElementById('p-market')?.classList.contains('active');
-    if (selectedSym && mktActive) await refreshChartHistory(selectedSym);
+    const isOpen = pg => document.getElementById('p-' + pg)?.classList.contains('active');
+    if (CU && isOpen('trade'))     updateTradeInfo(true);
+    if (CU && isOpen('portfolio')) drawPortfolioValues();
+    if (selectedSym && isOpen('market')) await refreshChartHistory(selectedSym);
   } catch(e) { console.error('Poll error:', e); }
 }
 
@@ -537,6 +539,11 @@ async function refreshChartHistory(sym) {
   } catch(e) { console.error('History fetch error:', e); }
 }
 
+/** Variação do dia, em %: preço de agora contra a abertura de hoje. */
+function dayPct(s) {
+  return s.day_open > 0 ? (s.price - s.day_open) / s.day_open * 100 : 0;
+}
+
 // ── RENDER ALL ──
 function renderAll(data) {
   renderMktStats(data);
@@ -546,11 +553,11 @@ function renderAll(data) {
 
 function renderMktStats(data) {
   const { ibcx, totalVol, stocks: st, open } = data || {};
-  const gainers = (st || []).filter(s => s.price >= s.open).length;
-  const losers  = (st || []).filter(s => s.price <  s.open).length;
+  const gainers = (st || []).filter(s => dayPct(s) >= 0).length;
+  const losers  = (st || []).filter(s => dayPct(s) <  0).length;
   document.getElementById('mkt-stats').innerHTML = `
     <div class="stat"><div class="stat-label">IBCX</div><div class="stat-val ${(ibcx||1000)>=1000?'green':'red'} serif">${(ibcx||1000).toFixed(0)}</div><div class="stat-sub">${(ibcx||1000)>=1000?'▲':'▼'}${Math.abs((ibcx||1000)-1000).toFixed(1)}pts</div></div>
-    <div class="stat"><div class="stat-label">Volume Fin.</div><div class="stat-val serif">R$${fmtN(totalVol||0)}</div><div class="stat-sub">Total do dia</div></div>
+    <div class="stat"><div class="stat-label">Volume Fin.</div><div class="stat-val serif">R$${fmtN(totalVol||0)}</div><div class="stat-sub">Acumulado</div></div>
     <div class="stat"><div class="stat-label">Alta / Queda</div><div class="stat-val serif"><span class="green">${gainers}</span> / <span class="red">${losers}</span></div></div>
     <div class="stat"><div class="stat-label">Status</div><div class="stat-val ${open?'green':'red'} serif">${open?'ABERTO':'FECHADO'}</div><div class="stat-sub">${(stocks||[]).filter(s=>s.status==='active').length} ativos</div></div>
   `;
@@ -560,20 +567,20 @@ function renderStocksTable() {
   document.getElementById('stocks-ct').textContent = stocks.length;
   const maxVol = Math.max(...stocks.map(s => s.volume + 1));
   document.getElementById('stocks-body').innerHTML = stocks.map(s => {
-    const pct = ((s.price - s.open) / s.open * 100);
+    const pct = dayPct(s);
     const cls = pct > 0 ? 'up' : pct < 0 ? 'dn' : 'neu';
     const sign = pct > 0 ? '+' : '';
     const dr = s.demand / (s.demand + s.supply + .001);
     // Intraday high/low — fall back gracefully if the backend hasn't seeded them yet
-    const dayHigh = (s.dayHigh != null) ? s.dayHigh : s.price;
-    const dayLow  = (s.dayLow  != null) ? s.dayLow  : s.price;
+    const dayHigh = (s.day_high != null) ? s.day_high : s.price;
+    const dayLow  = (s.day_low  != null) ? s.day_low  : s.price;
     return `<tr onclick="selectStock('${s.sym}')" style="cursor:pointer" id="row-${s.sym}">
       <td data-label="Código"><span class="sym-tag">${s.sym}</span></td>
       <td data-label="Empresa" style="font-weight:600;font-size:12px">${s.name}</td>
       <td data-label="Setor"><span class="sector-tag">${s.sector}</span></td>
       <td data-label="Status"><span class="status-badge ${s.status}">${s.status==='active'?'Ativa':'Suspensa'}</span></td>
       <td data-label="Preço" class="price-${cls} mono">R$${s.price.toFixed(2)}</td>
-      <td data-label="Var."><span class="chg-pill ${cls}">${sign}${pct.toFixed(2)}%</span></td>
+      <td data-label="Var. dia"><span class="chg-pill ${cls}">${sign}${pct.toFixed(2)}%</span></td>
       <td data-label="Máx Dia" class="mono price-up" style="font-size:11px">R$${dayHigh.toFixed(2)}</td>
       <td data-label="Mín Dia" class="mono price-dn"  style="font-size:11px">R$${dayLow.toFixed(2)}</td>
       <td data-label="Volume" class="mono" style="font-size:10px;color:var(--text3)">${fmtN(s.volume)}</td>
@@ -617,7 +624,7 @@ function updateOrderBook() {
   asks.reverse();
   document.getElementById('ob-asks').innerHTML = asks.map(a =>
     `<div class="ob-row ask"><span>R$${a.p.toFixed(2)}</span><span>${a.q}</span><span>R$${fmtN(a.p*a.q)}</span></div>`).join('');
-  document.getElementById('ob-spread').textContent = `SPREAD R$${(asks[0].p - bids[0].p).toFixed(3)}`;
+  document.getElementById('ob-spread').textContent = `SPREAD R$${(asks[asks.length - 1].p - bids[0].p).toFixed(3)}`;
   document.getElementById('ob-bids').innerHTML = bids.map(b =>
     `<div class="ob-row bid"><span>R$${b.p.toFixed(2)}</span><span>${b.q}</span><span>R$${fmtN(b.p*b.q)}</span></div>`).join('');
 }
@@ -630,7 +637,7 @@ function updateMktBadge(open) {
 
 function updateTicker() {
   const items = [...stocks, ...stocks].map(s => {
-    const pct = ((s.price - s.open) / s.open * 100);
+    const pct = dayPct(s);
     const cls = pct >= 0 ? 'up' : 'dn';
     return `<span class="ti"><span class="ti-sym">${s.sym}</span><span class="ti-price">R$${s.price.toFixed(2)}</span><span class="ti-chg ${cls}">${pct>=0?'+':''}${pct.toFixed(2)}%</span></span>`;
   }).join('<span style="color:var(--border2);margin:0 4px">◆</span>');
@@ -676,10 +683,9 @@ function updateMainChart() {
   if (!mainChart || !selectedSym) return;
   const c = _chartColors();
   const hist = priceHistory[selectedSym] || [];
-  const s    = stocks.find(x => x.sym === selectedSym);
   mainChart.data.labels = hist.map((_, i) => i === hist.length - 1 ? 'agora' : '');
   mainChart.data.datasets[0].data = hist; // plain number[]
-  const up = !s || s.price >= s.open;
+  const up = !hist.length || hist[hist.length - 1] >= hist[0]; // no período mostrado
   mainChart.data.datasets[0].borderColor = up ? c.up : c.down;
   // Update tooltip/theme colors if theme changed
   mainChart.options.plugins.tooltip.backgroundColor = c.tooltipBg;
@@ -775,20 +781,22 @@ function setOT(t) {
   updateTradeTotal();
 }
 
-function updateTradeInfo() {
+/** `light`: só atualiza os números, sem buscar a carteira de novo (a cada atualização de preço). */
+function updateTradeInfo(light) {
   const sym = document.getElementById('trade-sym')?.value;
   if (!sym) return;
   selectedSym = sym;
   const s = stocks.find(x => x.sym === sym);
   if (!s) return;
-  const pct = ((s.price - s.open) / s.open * 100);
+  const pct = dayPct(s);
   document.getElementById('td-price').textContent = 'R$' + s.price.toFixed(2);
   document.getElementById('td-bal').textContent   = 'R$' + (CU.balance || 0).toFixed(2);
   // Daily reference prices — fall back to current price if not yet set
   const ref = (val, fallback) => (val != null) ? val : fallback;
-  const dOpen = ref(s.dayOpen, s.price);
-  const dHigh = ref(s.dayHigh, s.price);
-  const dLow  = ref(s.dayLow,  s.price);
+  const dOpen = ref(s.day_open, s.price);
+  const dHigh = ref(s.day_high, s.price);
+  const dLow  = ref(s.day_low,  s.price);
+  const ownedBefore = light ? document.getElementById('owned-count')?.innerHTML : null;
 
   document.getElementById('trade-info').innerHTML = `
     <div style="margin-bottom:12px">
@@ -796,7 +804,7 @@ function updateTradeInfo() {
       <div style="font-size:11px;color:var(--text3);margin-bottom:10px">${s.desc || 'Sem descrição.'}</div>
       <div style="display:flex;align-items:baseline;gap:10px">
         <span class="mono" style="font-size:22px">${s.price.toFixed(2)}</span>
-        <span class="${pct>=0?'price-up':'price-dn'}" style="font-size:12px">${pct>=0?'+':''}${pct.toFixed(2)}%</span>
+        <span class="${pct>=0?'price-up':'price-dn'}" style="font-size:12px">${pct>=0?'+':''}${pct.toFixed(2)}% hoje</span>
       </div>
     </div>
     <div class="grid2" style="gap:6px;margin-bottom:10px">
@@ -814,6 +822,8 @@ function updateTradeInfo() {
       <span style="color:var(--red2)">O ${(s.supply*100).toFixed(0)}%</span>
     </div>
   `;
+  updateTradeTotal();
+  if (ownedBefore) { document.getElementById('owned-count').innerHTML = ownedBefore; return; }
   // load owned count + % of company
   GET('market/portfolio').then(data => {
     const owned = (data.portfolio || {})[sym] || 0;
@@ -824,7 +834,6 @@ function updateTradeInfo() {
         (owned > 0 ? '<br><span style="font-size:9px;color:var(--gold)">' + pctCompany.toFixed(4) + '% da empresa</span>' : '');
     }
   }).catch(() => {});
-  updateTradeTotal();
 }
 
 function updateTradeTotal() {
@@ -838,6 +847,7 @@ function updateTradeTotal() {
   const feeRateEl = document.getElementById('td-fee-rate');
   const feeEl     = document.getElementById('td-fee');
   const totalEl   = document.getElementById('td-total');
+  document.getElementById('td-total-label-text').textContent = orderType === 'buy' ? 'Total a pagar' : 'Total a receber';
 
   if (qty > 0 && sym && tradeFees) {
     const isBuy = orderType === 'buy';
@@ -900,71 +910,79 @@ async function renderTradeHist() {
 }
 
 // ── PORTFOLIO ──
+let pfData = null; // última carteira recebida: os valores acompanham o preço sem buscar tudo de novo
+
+/** Preço médio pago pelas ações que o jogador tem, por empresa. Venda não muda o preço médio. */
+function averageCost(txs) {
+  const held = {}, out = {};
+  [...txs].sort((a, b) => a.ts - b.ts || a.id - b.id).forEach(t => {
+    const h = held[t.sym] || (held[t.sym] = { qty: 0, total: 0 });
+    if (t.type === 'buy') { h.qty += t.qty; h.total += t.total; }
+    else { const left = Math.max(0, h.qty - t.qty); h.total = h.qty ? h.total * left / h.qty : 0; h.qty = left; }
+  });
+  Object.entries(held).forEach(([sym, h]) => { if (h.qty) out[sym] = h.total / h.qty; });
+  return out;
+}
+
+/** Patrimônio e ativos com o preço de agora. */
+function drawPortfolioValues() {
+  if (!pfData) return;
+  const pf = pfData.portfolio || {}, txs = pfData.transactions || [], reserved = pfData.reserved || 0;
+  const paidFor = averageCost(txs);
+  let mv = 0;
+  Object.entries(pf).forEach(([sym, qty]) => {
+    const s = stocks.find(x => x.sym === sym);
+    if (s) mv += s.price * qty;
+  });
+  const total = CU.balance + reserved + mv;
+  const totalFees = txs.filter(t => t.fee_type === 'buy_fee' || t.fee_type === 'sell_fee').reduce((a, t) => a + (t.fee || 0), 0);
+  document.getElementById('pf-stats').innerHTML = `
+    <div class="stat"><div class="stat-label">Saldo Cash</div><div class="stat-val serif">R$${fmtN(CU.balance)}</div>${reserved ? `<div class="stat-sub">+ R$${fmtN(reserved)} em propostas</div>` : ''}</div>
+    <div class="stat"><div class="stat-label">Em Ações</div><div class="stat-val serif">R$${fmtN(mv)}</div></div>
+    <div class="stat"><div class="stat-label">Patrimônio</div><div class="stat-val gold serif">R$${fmtN(total)}</div></div>
+    <div class="stat"><div class="stat-label">Operações</div><div class="stat-val serif">${txs.length}</div><div class="stat-sub">C:${txs.filter(t=>t.type==='buy').length} V:${txs.filter(t=>t.type==='sell').length}</div></div>
+    ${totalFees > 0 ? `<div class="stat"><div class="stat-label">Total em Taxas</div><div class="stat-val serif" style="color:var(--red2)">R$${fmtN(totalFees)}</div></div>` : ''}
+  `;
+
+  const held = Object.entries(pf).filter(([, q]) => q > 0).map(([sym, qty]) => ({ sym, qty, s: stocks.find(x => x.sym === sym) }));
+  const assetHtml = held.filter(h => h.s).map(({ sym, qty, s }) => {
+      const cost = paidFor[sym]; // sem compra registrada, não há com o que comparar
+      const pl = (s.price - cost) * qty;
+      return `<div class="pf-item">
+        <span class="sym-tag">${sym}</span>
+        <div style="flex:1;margin-left:10px"><div style="font-weight:600;font-size:12px">${s.name}</div><div style="font-size:10px;color:var(--text3)">${qty} cotas${cost ? ` · preço médio R$${cost.toFixed(2)}` : ''}</div></div>
+        <div style="text-align:right"><div class="mono" style="font-size:13px">R$${(s.price * qty).toFixed(2)}</div>${cost ? `<div class="${pl>=0?'price-up':'price-dn'} mono" style="font-size:10px">${pl>=0?'+':''}R$${pl.toFixed(2)}</div>` : ''}</div>
+        <button class="btn btn-r btn-sm" style="margin-left:10px" onclick="goTrade('${sym}');setOT('sell')">Vender</button>
+      </div>`;
+    }).join('') +
+    held.filter(h => !h.s).map(({ sym, qty }) =>
+      `<div class="pf-item" style="border:1px solid var(--red2);opacity:0.7">
+        <span class="sym-tag" style="background:var(--red2);color:#fff">⚠ ORFÃ</span>
+        <div style="flex:1;margin-left:10px"><div style="font-weight:600;font-size:12px;color:var(--text3)">${sym} (empresa removida)</div><div style="font-size:10px;color:var(--red2)">${qty} cotas — valor não recuperado</div></div>
+      </div>`
+    ).join('');
+  document.getElementById('pf-assets').innerHTML = assetHtml || '<p style="color:var(--text3);font-size:12px;padding:10px 0">Nenhum ativo.</p>';
+
+  // Warn about orphaned holdings
+  if (held.some(h => !h.s)) {
+    const warnDiv = document.getElementById('pf-orphan-warn');
+    if (warnDiv) warnDiv.style.display = 'block';
+  }
+}
+
 async function renderPortfolio() {
   const gen = ++_pageLoadGen;
+  pfData = null;
   setPageLoading('portfolio', true);
   document.getElementById('pf-stats').innerHTML = '<p class="page-hint">Carregando carteira…</p>';
   try {
-    const { user, reserved = 0, portfolio, transactions } = await GET('market/portfolio');
+    const data = await GET('market/portfolio');
     if (gen !== _pageLoadGen) return;
-    CU.balance = user.balance;
-    const pf = portfolio || {};
-    let mv = 0;
-    let orphanQty = 0;
-    Object.entries(pf).forEach(([sym, qty]) => {
-      const s = stocks.find(x => x.sym === sym);
-      if (s) mv += s.price * qty;
-      else orphanQty += qty; // track orphaned qty even when stock is missing
-    });
-    const total = CU.balance + reserved + mv;
-    const txs = (transactions || []);
-    document.getElementById('pf-stats').innerHTML = `
-      <div class="stat"><div class="stat-label">Saldo Cash</div><div class="stat-val serif">R$${fmtN(CU.balance)}</div>${reserved ? `<div class="stat-sub">+ R$${fmtN(reserved)} em propostas</div>` : ''}</div>
-      <div class="stat"><div class="stat-label">Em Ações</div><div class="stat-val serif">R$${fmtN(mv)}</div></div>
-      <div class="stat"><div class="stat-label">Patrimônio</div><div class="stat-val gold serif">R$${fmtN(total)}</div></div>
-      <div class="stat"><div class="stat-label">Operações</div><div class="stat-val serif">${txs.length}</div><div class="stat-sub">C:${txs.filter(t=>t.type==='buy').length} V:${txs.filter(t=>t.type==='sell').length}</div></div>
-    `;
-    const pfArr = Object.entries(pf).filter(([, q]) => q > 0);
-    const validAssets = [];
-    const orphanAssets = [];
-    pfArr.forEach(([sym, qty]) => {
-      const s = stocks.find(x => x.sym === sym);
-      if (s) validAssets.push([sym, qty]);
-      else orphanAssets.push([sym, qty]);
-    });
+    CU.balance = data.user.balance;
+    pfData = data;
+    drawPortfolioValues();
 
-    let assetHtml = '';
-    if (validAssets.length > 0 || orphanAssets.length > 0) {
-      assetHtml = validAssets.map(([sym, qty]) => {
-          const s = stocks.find(x => x.sym === sym);
-          const val = s.price * qty;
-          const pl = (s.price - s.open) * qty;
-          return `<div class="pf-item">
-            <span class="sym-tag">${sym}</span>
-            <div style="flex:1;margin-left:10px"><div style="font-weight:600;font-size:12px">${s.name}</div><div style="font-size:10px;color:var(--text3)">${qty} cotas</div></div>
-            <div style="text-align:right"><div class="mono" style="font-size:13px">R$${val.toFixed(2)}</div><div class="${pl>=0?'price-up':'price-dn'} mono" style="font-size:10px">${pl>=0?'+':''}R$${pl.toFixed(2)}</div></div>
-            <button class="btn btn-r btn-sm" style="margin-left:10px" onclick="goTrade('${sym}');setOT('sell')">Vender</button>
-          </div>`;
-        }).join('') + 
-        (orphanAssets.length > 0 ? orphanAssets.map(([sym, qty]) =>
-          `<div class="pf-item" style="border:1px solid var(--red2);opacity:0.7">
-            <span class="sym-tag" style="background:var(--red2);color:#fff">⚠ ORFÃ</span>
-            <div style="flex:1;margin-left:10px"><div style="font-weight:600;font-size:12px;color:var(--text3)">${sym} (empresa removida)</div><div style="font-size:10px;color:var(--red2)">${qty} cotas — valor não recuperado</div></div>
-          </div>`
-        ).join('') : '');
-    }
-    document.getElementById('pf-assets').innerHTML = assetHtml || '<p style="color:var(--text3);font-size:12px;padding:10px 0">Nenhum ativo.</p>';
-
-    // Warn about orphaned holdings
-    if (orphanQty > 0) {
-      const warnDiv = document.getElementById('pf-orphan-warn');
-      if (warnDiv) warnDiv.style.display = 'block';
-    }
-    // Compute fee totals for summary
-    const totalBuyFees = txs.filter(t => t.fee_type === 'buy_fee').reduce((a, t) => a + (t.fee || 0), 0);
-    const totalSellFees = txs.filter(t => t.fee_type === 'sell_fee').reduce((a, t) => a + (t.fee || 0), 0);
-
-    const allTx = [...txs].reverse();
+    const allTx = [...(data.transactions || [])].reverse();
     document.getElementById('pf-hist').innerHTML = allTx.length
       ? allTx.map(t => {
           const feeHtml = (t.fee > 0)
@@ -980,14 +998,6 @@ async function renderPortfolio() {
           </div>`;
         }).join('')
       : '<p style="color:var(--text3);font-size:12px;padding:10px 0">Sem histórico.</p>';
-
-    // Add fee summary below the stats
-    const totalFeesAll = totalBuyFees + totalSellFees;
-    if (totalFeesAll > 0) {
-      document.getElementById('pf-stats').innerHTML += `
-        <div class="stat"><div class="stat-label">Total em Taxas</div><div class="stat-val serif" style="color:var(--red2)">R$${fmtN(totalFeesAll)}</div></div>
-      `;
-    }
   } catch(e) { console.error(e); }
   finally { if (gen === _pageLoadGen) setPageLoading('portfolio', false); }
 }
