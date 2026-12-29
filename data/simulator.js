@@ -1,20 +1,20 @@
 // ── MARKET SIMULATOR (MySQL-backed) ──
 const pool = require('./mysql');
 const econEngine = require('./economic-engine');
-const { logAdmin } = require('./admin-log');
+const { withTx } = require('./socios');
+const { logAdmin, TZ } = require('./admin-log');
 
 const TICK_MS = 2500;
-const DAY_RESET_CHECK_MS = 60000;   // check for new day once a minute
+const STUCK_MS = 60000;             // passo que não termina em 1 min: conexão com o banco travada
 const FEE_CHECK_MS = 60000;         // verifica uma vez por minuto se há cobrança pendente
+const HISTORY_EVERY  = 10;          // o gráfico ganha um ponto a cada 10 passos (25 s)…
+const HISTORY_POINTS = 80;          // …e mostra os últimos 80 (cerca de 33 min)
 let tickTimer      = null;
 let eventTimer     = null;
-let dayCheckTimer  = null;
 let feeTimer       = null;
-let lastDayReset   = null;
-let tickCount      = 0;               // counter for periodic priceHistory write-back
-
-// In-memory cache of all companies (source of truth for the simulator)
-let stocksCache = [];
+let tickCount      = 0;
+let runningSince   = 0;             // início do passo em andamento
+let lastError      = '';
 
 // ── Random market events ──
 const EVENTS = [
@@ -28,166 +28,137 @@ const EVENTS = [
   { name: 'Aquisição estratégica',     demandDelta: +0.08, supplyDelta: -0.08, priceFactor: 1.03 },
 ];
 
-function loadCache() {
-  return pool.query('SELECT * FROM companies WHERE `status` = "active"').then(([rows]) => {
-    stocksCache = rows.map(r => ({
-      ...r,
-      priceHistory: typeof r.price_history === 'string' ? JSON.parse(r.price_history) : (r.price_history || []),
-    }));
-  }).catch(() => { stocksCache = []; });
+function parseHistory(raw) {
+  try { return (typeof raw === 'string' ? JSON.parse(raw) : raw) || []; } catch { return []; }
 }
 
-function flushPriceHistories() {
-  // Write all priceHistory arrays back to MySQL in parallel
-  const promises = [];
-  for (const s of stocksCache) {
-    if (!s.priceHistory || s.priceHistory.length === 0) continue;
-    promises.push(
-      pool.query('UPDATE companies SET `price_history` = ? WHERE `sym` = ?', [JSON.stringify(s.priceHistory), s.sym])
-    );
-  }
-  return Promise.all(promises).catch(() => {});
+// ── Abertura, máxima e mínima do dia ─────────────────────────────
+// O dia vira à 0h de Brasília. A data fica gravada em `day_reset_at`: reiniciar o servidor não
+// apaga o que já houve hoje, e, se ele estava desligado na virada, o dia começa quando ele voltar.
+const dayKey = ts => new Date(Number(ts) || 0).toLocaleDateString('en-CA', { timeZone: TZ });
+
+/** Como ficam os números do dia quando o preço de `s` passa a ser `newPrice`. */
+function dayAfter(s, newPrice, now) {
+  const isNew = !(s.day_open > 0 && s.day_high > 0 && s.day_low > 0) || dayKey(s.day_reset_at) !== dayKey(now);
+  const [open, high, low] = isNew ? [s.price, s.price, s.price] : [s.day_open, s.day_high, s.day_low];
+  return {
+    isNew, open,
+    high: Math.max(high, s.price, newPrice), // s.price: a Admin pode ter mudado o preço desde o último passo
+    low:  Math.min(low,  s.price, newPrice),
+    resetAt: isNew ? now : s.day_reset_at,
+  };
 }
 
-function tick() {
-  // Load market state and stocks each tick (market can be toggled open/closed externally)
-  pool.query('SELECT `open` FROM market_state WHERE `id` = 1')
-    .then(([rows]) => {
-      if (!rows.length || !rows[0].open) return;
-      _runTick();
-    })
-    .catch(() => {});
-}
-
-async function _runTick() {
-  // Load fresh data from MySQL before each tick to pick up changes from orders/admin actions
-  await loadCache();
-  if (!stocksCache.length) return;
-
-  for (const s of stocksCache) {
-    if (s.status !== 'active') continue;
-
-    // Backfill legacy data
-    if (s.dayOpen == null || s.dayHigh == null || s.dayLow == null) {
-      s.dayOpen  = s.dayOpen  != null ? s.dayOpen  : s.price;
-      s.dayHigh  = s.dayHigh  != null ? s.dayHigh  : s.price;
-      s.dayLow   = s.dayLow   != null ? s.dayLow   : s.price;
-      s.dayResetAt = s.dayResetAt || Date.now();
-    }
-
-    const dr = s.demand / (s.demand + s.supply + 0.001);
-    const drift = (dr - 0.5) * 0.003;
-    const noise = (Math.random() - 0.5) * (s.vol || 0.015);
-    const reversion = (s.open - s.price) / s.open * 0.002;
-
-    let spike = 0;
-    if (Math.random() < 0.015) {
-      spike = (Math.random() < 0.45 ? 1 : -1) * (0.01 + Math.random() * 0.025);
-    }
-
-    const factor = 1 + drift + noise + reversion + spike;
-    const floor  = s.open * 0.10;
-    const newPrice = Math.max(floor, Math.round(s.price * factor * 100) / 100);
-
-    const hist = s.priceHistory || [];
-    hist.push(newPrice);
-    if (hist.length > 80) hist.shift();
-
-    s.price        = newPrice;
-    s.priceHistory = hist;
-    s.high         = Math.max(s.high || newPrice, newPrice);
-    s.low          = Math.min(s.low  || newPrice, newPrice);
-    s.dayHigh      = Math.max(s.dayHigh != null ? s.dayHigh : newPrice, newPrice);
-    s.dayLow       = Math.min(s.dayLow  != null ? s.dayLow  : newPrice, newPrice);
-
-    // Demand/supply drift back toward 0.5 (reversion to neutral)
-    s.demand = Math.max(0.05, Math.min(0.95,
-      s.demand * 0.995 + 0.5 * 0.005 + (Math.random() - 0.51) * 0.016));
-    s.supply = Math.max(0.05, Math.min(0.95,
-      s.supply * 0.995 + 0.5 * 0.005 + (Math.random() - 0.49) * 0.016));
-
-    s.volume += Math.floor(Math.random() * 200 + 30);
-  }
-
-  // Write back scalar fields every tick (price, demand, supply, volume, day counters)
-  const updatePromises = stocksCache.map(s =>
-    pool.query(
-      'UPDATE companies SET `price`=?, `demand`=?, `supply`=?, `volume`=?, `buys`=?, `sells`=?, `day_open`=?, `day_high`=?, `day_low`=?, `updated`=? WHERE `sym`=?',
-      [s.price, s.demand, s.supply, s.volume, s.buys, s.sells, s.dayOpen, s.dayHigh, s.dayLow, Date.now(), s.sym]
-    )
-  );
-
-  // Write priceHistory back every 10 ticks (40 seconds) to reduce JSON write overhead
-  tickCount++;
-  if (tickCount % 10 === 0) {
-    updatePromises.push(flushPriceHistories());
-  }
-
-  await Promise.all(updatePromises).catch(() => {});
-}
-
-// ── Intraday counters reset ─────────────────────────────────────
+/** Recomeça do preço atual (botão "Abrir mercado" da Admin). */
 async function resetDayCounters() {
   const now = Date.now();
   try {
-    await pool.query('UPDATE companies SET `day_open`=?, `day_high`=?, `day_low`=?, `day_reset_at`=?, `updated`=?', [now, now, now, now, now]);
+    await pool.query('UPDATE companies SET `day_open`=`price`, `day_high`=`price`, `day_low`=`price`, `day_reset_at`=?, `updated`=?', [now, now]);
     return true;
   } catch(e) { return false; }
 }
 
-async function maybeResetDay() {
-  const today = new Date().toDateString();
-  if (lastDayReset === today) return false;
-  const ok = await resetDayCounters();
-  lastDayReset = today;
-  if (ok) {
-    logAdmin('🌅 Novo dia — contadores intraday (máx/mín/abertura do dia) resetados');
-    console.log('🌅 Day counters reset (new local day: ' + today + ')');
+// ── Passo do mercado ─────────────────────────────────────────────
+async function tick() {
+  const started = Date.now();
+  if (runningSince && started - runningSince < STUCK_MS) return; // o anterior ainda está gravando
+  runningSince = started;
+  try {
+    const [[market]] = await pool.query('SELECT `open` FROM market_state WHERE `id` = 1');
+    if (market && market.open) await runStep();
+    lastError = '';
+  } catch (e) {
+    if (e.message !== lastError) console.error('Simulador:', e.message); // o mesmo erro a cada 2,5 s encheria o log
+    lastError = e.message;
+  } finally {
+    if (runningSince === started) runningSince = 0;
   }
-  return ok;
+}
+
+/**
+ * Move todos os preços um passo. As empresas ficam travadas do começo ao fim: uma ordem, um evento
+ * ou uma mudança da Admin no mesmo instante espera a vez, em vez de ser apagada pelo passo.
+ */
+async function runStep() {
+  const now = Date.now();
+  const addPoint = ++tickCount % HISTORY_EVERY === 0;
+
+  const newDay = await withTx(async conn => {
+    const [stocks] = await conn.query("SELECT * FROM companies WHERE `status` != 'deleted' ORDER BY `sym` FOR UPDATE");
+    let started = false;
+    for (const s of stocks) {
+      if (s.status !== 'active') { // suspensa: o preço não anda, mas o dia vira
+        const day = dayAfter(s, s.price, now);
+        if (day.isNew) await conn.query('UPDATE companies SET `day_open`=?, `day_high`=?, `day_low`=?, `day_reset_at`=? WHERE `sym`=?', [day.open, day.high, day.low, day.resetAt, s.sym]);
+        continue;
+      }
+
+      const dr = s.demand / (s.demand + s.supply + 0.001);
+      const drift = (dr - 0.5) * 0.003;
+      const noise = (Math.random() - 0.5) * (s.vol || 0.015);
+      const reversion = (s.open - s.price) / s.open * 0.002;
+
+      let spike = 0;
+      if (Math.random() < 0.015) {
+        spike = (Math.random() < 0.45 ? 1 : -1) * (0.01 + Math.random() * 0.025);
+      }
+
+      const factor = 1 + drift + noise + reversion + spike;
+      const floor  = s.open * 0.10;
+      const newPrice = Math.max(floor, Math.round(s.price * factor * 100) / 100);
+
+      // Demand/supply drift back toward 0.5 (reversion to neutral)
+      const demand = Math.max(0.05, Math.min(0.95,
+        s.demand * 0.995 + 0.5 * 0.005 + (Math.random() - 0.51) * 0.016));
+      const supply = Math.max(0.05, Math.min(0.95,
+        s.supply * 0.995 + 0.5 * 0.005 + (Math.random() - 0.49) * 0.016));
+
+      const day = dayAfter(s, newPrice, now);
+      if (day.isNew) started = true;
+
+      await conn.query(
+        `UPDATE companies SET \`price\`=?, \`demand\`=?, \`supply\`=?, \`volume\`=LEAST(\`volume\` + ?, 2147483647),
+           \`day_open\`=?, \`day_high\`=?, \`day_low\`=?, \`day_reset_at\`=?, \`updated\`=?${addPoint ? ', `price_history`=?' : ''} WHERE \`sym\`=?`,
+        [newPrice, demand, supply, Math.floor(Math.random() * 200 + 30), day.open, day.high, day.low, day.resetAt, now,
+         ...(addPoint ? [JSON.stringify([...parseHistory(s.price_history), newPrice].slice(-HISTORY_POINTS))] : []), s.sym]
+      );
+    }
+    return started;
+  });
+
+  if (newDay) await logAdmin('🌅 Novo dia: abertura, máxima e mínima recomeçam do preço atual');
 }
 
 // Fire a random news event on one stock every ~90s
 async function fireRandomEvent() {
   try {
-    const [marketRows] = await pool.query('SELECT `open` FROM market_state WHERE `id` = 1');
-    if (!marketRows.length || !marketRows[0].open) return;
+    const [[market]] = await pool.query('SELECT `open` FROM market_state WHERE `id` = 1');
+    if (!market || !market.open) return;
 
-    const [rows] = await pool.query("SELECT * FROM companies WHERE `status` = 'active'");
+    const [rows] = await pool.query("SELECT `sym` FROM companies WHERE `status` = 'active'");
     if (!rows.length) return;
 
-    const target = rows[Math.floor(Math.random() * rows.length)];
-    const event  = EVENTS[Math.floor(Math.random() * EVENTS.length)];
+    const { sym } = rows[Math.floor(Math.random() * rows.length)];
+    const event   = EVENTS[Math.floor(Math.random() * EVENTS.length)];
 
-    // Update this stock's price/demand/supply via SQL
-    const newPrice = Math.max(target.open * 0.10, Math.round(target.price * event.priceFactor * 100) / 100);
-    await pool.query(
-      "UPDATE companies SET `price`=?, `demand`=LEAST(GREATEST(`demand` + ?, 0.05), 0.95), `supply`=LEAST(GREATEST(`supply` + ?, 0.05), 0.95), `updated`=? WHERE `sym`=?",
-      [newPrice, event.demandDelta, event.supplyDelta, Date.now(), target.sym]
-    );
-
-    // Update priceHistory (read-modify-write for this single stock)
-    const [phRows] = await pool.query('SELECT `price_history` FROM companies WHERE `sym` = ?', [target.sym]);
-    if (phRows.length) {
-      let hist = typeof phRows[0].price_history === 'string' ? JSON.parse(phRows[0].price_history) : (phRows[0].price_history || []);
-      hist.push(newPrice);
-      if (hist.length > 80) hist.shift();
-      await pool.query('UPDATE companies SET `price_history`=?, `updated`=? WHERE `sym`=?', [JSON.stringify(hist), Date.now(), target.sym]);
-    }
-
-    // Update day high/low
-    const currentDay = new Date();
-    const todayStr = currentDay.toDateString();
-    const [dayRows] = await pool.query("SELECT `day_open`, `day_high`, `day_low` FROM companies WHERE `sym` = ? AND `status`='active'", [target.sym]);
-    if (dayRows.length) {
-      const d = dayRows[0];
-      await pool.query(
-        "UPDATE companies SET `day_high`=GREATEST(`day_high`, ?), `day_low`=LEAST(`day_low`, ?), `updated`=? WHERE `sym`=?",
-        [newPrice, newPrice, Date.now(), target.sym]
+    // Preço, dia e gráfico na mesma transação, com a empresa travada
+    const target = await withTx(async conn => {
+      const [[s]] = await conn.query("SELECT * FROM companies WHERE `sym` = ? AND `status` = 'active' FOR UPDATE", [sym]);
+      if (!s) return null;
+      const now = Date.now();
+      const newPrice = Math.max(s.open * 0.10, Math.round(s.price * event.priceFactor * 100) / 100);
+      const day = dayAfter(s, newPrice, now);
+      await conn.query(
+        `UPDATE companies SET \`price\`=?, \`demand\`=LEAST(GREATEST(\`demand\` + ?, 0.05), 0.95), \`supply\`=LEAST(GREATEST(\`supply\` + ?, 0.05), 0.95),
+           \`day_open\`=?, \`day_high\`=?, \`day_low\`=?, \`day_reset_at\`=?, \`price_history\`=?, \`updated\`=? WHERE \`sym\`=?`,
+        [newPrice, event.demandDelta, event.supplyDelta, day.open, day.high, day.low, day.resetAt,
+         JSON.stringify([...parseHistory(s.price_history), newPrice].slice(-HISTORY_POINTS)), now, sym]
       );
-    }
+      return { sym, price: s.price, newPrice };
+    });
+    if (!target) return;
 
-    logAdmin(`📰 EVENTO [${target.sym}]: ${event.name} (${event.priceFactor >= 1 ? '+' : ''}${((event.priceFactor - 1) * 100).toFixed(0)}%) — R$${Number(target.price).toFixed(2)} → R$${newPrice.toFixed(2)}`);
+    logAdmin(`📰 EVENTO [${target.sym}]: ${event.name} (${event.priceFactor >= 1 ? '+' : ''}${((event.priceFactor - 1) * 100).toFixed(0)}%) — R$${Number(target.price).toFixed(2)} → R$${target.newPrice.toFixed(2)}`);
 
     console.log(`📰 Evento: ${target.sym} — ${event.name}`);
   } catch(e) {
@@ -198,40 +169,28 @@ async function fireRandomEvent() {
 async function start() {
   if (tickTimer) return;
 
-  // Load initial data into cache
-  await loadCache();
+  try {
+    // A versão anterior gravava a data (em milissegundos) no lugar do preço ao virar o dia
+    await pool.query('UPDATE companies SET `day_open`=`price`, `day_high`=`price`, `day_low`=`price` WHERE `day_open` > 1e11 OR `day_high` > 1e11 OR `day_low` > 1e11');
 
-  // Seed priceHistory for any stock that lacks it
-  if (stocksCache.length > 0) {
-    const needsHistory = stocksCache.filter(s => !s.priceHistory || s.priceHistory.length < 2);
-    if (needsHistory.length > 0) {
-      for (const s of needsHistory) {
-        const hist = [];
-        let p = s.price;
-        for (let i = 0; i < 60; i++) {
-          p = Math.max(s.open * 0.10,
-            Math.round(p * (1 + (Math.random() - 0.5) * 0.005) * 100) / 100);
-          hist.push(p);
-        }
-        s.priceHistory = hist;
-        await pool.query(
-          'UPDATE companies SET `price_history`=? WHERE `sym`=?',
-          [JSON.stringify(hist), s.sym]
-        );
+    // Seed priceHistory for any stock that lacks it
+    const [stocks] = await pool.query("SELECT `sym`, `price`, `open`, `price_history` FROM companies WHERE `status` = 'active'");
+    for (const s of stocks) {
+      if (parseHistory(s.price_history).length >= 2) continue;
+      const hist = [];
+      let p = s.price;
+      for (let i = 0; i < 60; i++) {
+        p = Math.max(s.open * 0.10,
+          Math.round(p * (1 + (Math.random() - 0.5) * 0.005) * 100) / 100);
+        hist.push(p);
       }
+      await pool.query('UPDATE companies SET `price_history`=? WHERE `sym`=?', [JSON.stringify(hist), s.sym]);
     }
-
-    // Ensure day counters exist
-    for (const s of stocksCache) {
-      if (s.dayOpen == null)  await pool.query("UPDATE companies SET `day_open`=?, `day_high`=?, `day_low`=?, `day_reset_at`=?, `updated`=? WHERE `sym`=?", [s.price, s.price, s.price, Date.now(), Date.now(), s.sym]);
-    }
-  }
-
-  lastDayReset = new Date().toDateString();
+  } catch (e) { console.error('Simulador:', e.message); }
+  if (tickTimer) return; // ligado duas vezes ao mesmo tempo: um relógio só
 
   tickTimer     = setInterval(tick, TICK_MS);
   eventTimer    = setInterval(fireRandomEvent, 80000 + Math.random() * 40000);
-  dayCheckTimer = setInterval(maybeResetDay, DAY_RESET_CHECK_MS);
 
   // ── Cobranças automáticas ──────────────────────────────────
   // O controle do que já foi cobrado fica no banco (economic_fees), então
@@ -240,14 +199,13 @@ async function start() {
     econEngine.runScheduledFees().catch(e => console.error('Cobrança automática:', e.message));
   }, FEE_CHECK_MS);
 
-  console.log(`📈 Simulador iniciado (tick ${TICK_MS}ms | eventos ~90s | reset diário ${DAY_RESET_CHECK_MS}ms)`);
+  console.log(`📈 Simulador iniciado (tick ${TICK_MS}ms | eventos ~90s)`);
 }
 
 function stop() {
   if (tickTimer)          { clearInterval(tickTimer);     tickTimer      = null; }
   if (eventTimer)         { clearInterval(eventTimer);    eventTimer     = null; }
-  if (dayCheckTimer)      { clearInterval(dayCheckTimer); dayCheckTimer  = null; }
   if (feeTimer)           { clearInterval(feeTimer);      feeTimer       = null; }
 }
 
-module.exports = { start, stop, tick, resetDayCounters, maybeResetDay };
+module.exports = { start, stop, tick, resetDayCounters };

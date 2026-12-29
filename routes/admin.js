@@ -101,7 +101,7 @@ router.get('/users', requireMod, async (req, res) => {
 // POST /api/admin/market/open
 router.post('/market/open', requireMod, async (req, res) => {
   try {
-    const reset = simulator.resetDayCounters();
+    const reset = await simulator.resetDayCounters();
     await pool.query('UPDATE market_state SET `open`=1, `updated`=? WHERE `id`=1', [Date.now()]);
     simulator.start();
     if (reset) {
